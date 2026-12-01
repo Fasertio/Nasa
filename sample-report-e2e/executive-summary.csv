@@ -1,0 +1,2 @@
+hosts_scanned,shares_discovered,shares_with_excessive_privileges,findings_black,findings_red,findings_yellow,findings_green
+1,1,0,2,2,1,0

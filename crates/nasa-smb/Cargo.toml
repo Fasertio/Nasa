@@ -1,0 +1,33 @@
+[package]
+name = "nasa-smb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+nasa-core = { path = "../nasa-core" }
+nasa-discovery = { path = "../nasa-discovery" }
+
+# Only the Win32 surfaces this crate actually calls:
+# - Storage::FileSystem: NetShareEnum / NetShareGetInfo / NetApiBufferFree
+#   (lmshare.h share enumeration; windows-rs maps these here, not under
+#   NetworkManagement, despite the header's traditional grouping).
+# - Security + Security::Authorization: GetNamedSecurityInfoW and DACL/ACE/SID
+#   inspection for both the share-level and NTFS-level security descriptors.
+# - NetworkManagement::WNet: WNetAddConnection2W / WNetCancelConnection2W for
+#   establishing (and tearing down) an authenticated session to \\host.
+# - Foundation: shared error/handle primitives used by the above.
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_NetworkManagement_WNet",
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_System_SystemServices",
+]
+

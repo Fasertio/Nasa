@@ -1,0 +1,17 @@
+[package]
+name = "nasa-scanner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true }
+nasa-core = { path = "../nasa-core" }
+nasa-discovery = { path = "../nasa-discovery" }
+nasa-smb = { path = "../nasa-smb" }
+nasa-rules = { path = "../nasa-rules" }
+
+[dev-dependencies]
+nasa-report = { path = "../nasa-report" }

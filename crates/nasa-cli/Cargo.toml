@@ -1,0 +1,21 @@
+[package]
+name = "nasa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nasa"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true }
+nasa-core = { path = "../nasa-core" }
+nasa-discovery = { path = "../nasa-discovery" }
+nasa-rules = { path = "../nasa-rules" }
+nasa-report = { path = "../nasa-report" }
+nasa-scanner = { path = "../nasa-scanner" }

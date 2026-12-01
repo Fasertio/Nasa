@@ -1,0 +1,16 @@
+[package]
+name = "nasa-discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nasa-core = { path = "../nasa-core" }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+# Async LDAP client. `LdapConnAsync`/`Ldap` are always compiled in (not
+# gated by a feature), so we drop the default `sync` + `tls` (native-tls)
+# features: this crate only needs plain-TCP LDAP simple bind. LDAPS/TLS
+# and Kerberos/GSSAPI are a known gap, see crate docs.
+ldap3 = { version = "0.12", default-features = false }
+

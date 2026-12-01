@@ -1,0 +1,337 @@
+# nasa default classifier ruleset
+#
+# Triage levels (set via `Triage`, required unless `MatchAction = "Relay"`):
+#   Black  = certain compromise if found (private keys, NTDS.DIT, vault dumps).
+#   Red    = high-value, needs manual review (hardcoded creds in config/script
+#            content, cert files with private keys found via `CheckForKeys`).
+#   Yellow = interesting but noisy (generic config/connection-string files,
+#            worth a second pass).
+#   Green  = low-signal / background noise, usually discarded.
+#
+# Rules are grouped by EnumerationScope. ShareEnumeration rules run once per
+# discovered share; FileEnumeration rules run once per file (name/ext/path
+# only, no I/O); ContentsEnumeration rules open file content and are the most
+# expensive, so FileEnumeration should Discard obvious noise before any
+# Relay into a ContentsEnumeration rule.
+#
+# `Relay` rules have no Triage of their own — they hand a match to one or
+# more named rules in `RelayTargets` for further scrutiny (e.g. "this file's
+# extension looks like a cert, go check whether it actually embeds a key").
+
+# ---------------------------------------------------------------------------
+# Share-level triage (ShareEnumeration)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "ShareNameBackupOrDump"
+EnumerationScope = "ShareEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "ShareName"
+WordListType = "Contains"
+WordList = ["backup", "bkp", "bak", "dump", "archive"]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "ShareNameSensitiveAdmin"
+EnumerationScope = "ShareEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "ShareName"
+WordListType = "Contains"
+WordList = ["secure", "confidential", "secret", "private", "vault", "restricted"]
+Triage = "Red"
+
+[[ClassifierRules]]
+RuleName = "ShareNameITOrInfra"
+EnumerationScope = "ShareEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "ShareName"
+WordListType = "Exact"
+WordList = ["it", "it$", "infra", "helpdesk", "sysadmin", "netadmin"]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "ShareNameSysvolAdjacent"
+EnumerationScope = "ShareEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "ShareName"
+WordListType = "Regex"
+WordList = ["(?i)^sysvol[-_].*", "(?i).*[-_]sysvol$", "(?i)^netlogon[-_].*"]
+Triage = "Red"
+
+# ---------------------------------------------------------------------------
+# Noise filtering (FileEnumeration, Green, applied first so content scanning
+# never opens obvious binaries/media)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "DiscardImageExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["jpg", "jpeg", "png", "gif", "bmp", "webp", "ico", "svg", "tif", "tiff", "heic"]
+Triage = "Green"
+
+[[ClassifierRules]]
+RuleName = "DiscardMediaExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["mp3", "mp4", "wav", "avi", "mov", "wmv", "flac", "mkv", "m4a"]
+Triage = "Green"
+
+[[ClassifierRules]]
+RuleName = "DiscardFontExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["ttf", "otf", "woff", "woff2", "eot"]
+Triage = "Green"
+
+[[ClassifierRules]]
+RuleName = "DiscardCompiledBinaryExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["exe", "dll", "obj", "o", "lib", "so", "pdb", "msi", "sys"]
+Triage = "Green"
+
+[[ClassifierRules]]
+RuleName = "DiscardOfficeTempArtifacts"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileName"
+WordListType = "Regex"
+WordList = ["^~\\$.*", "^\\.~lock\\..*#$"]
+Triage = "Green"
+
+# ---------------------------------------------------------------------------
+# Credential-bearing filenames / extensions (FileEnumeration, Black)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "SshPrivateKeyFileName"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileName"
+WordListType = "Exact"
+WordList = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "PasswordManagerVaultExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["kdbx", "kdb", "psafe3"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "PuttyPrivateKeyExtension"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["ppk"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "RegistryHiveDump"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileName"
+WordListType = "Exact"
+WordList = ["sam", "system", "security", "sam.save", "system.save", "security.save", "sam.bak", "system.bak"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "NtdsDitDump"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileName"
+WordListType = "Contains"
+WordList = ["ntds.dit"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "UnattendOrSysprepAnswerFile"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileName"
+WordListType = "Regex"
+WordList = ["(?i)^unattend(ed)?\\.xml$", "(?i)^sysprep\\.(xml|inf)$", "(?i)^autounattend\\.xml$"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "WebConfigFile"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Relay"
+MatchLocation = "FileName"
+WordListType = "Exact"
+WordList = ["web.config", "appsettings.json", "applicationhost.config"]
+RelayTargets = ["ConfigFileHardcodedCredentials", "ConfigFileConnectionString"]
+
+# ---------------------------------------------------------------------------
+# Certificate / key container files relayed to CheckForKeys (Red)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "CertificateContainerExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Relay"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["pfx", "p12", "pem", "der", "cer", "crt", "key"]
+RelayTargets = ["CertificateContainsPrivateKey"]
+
+[[ClassifierRules]]
+RuleName = "CertificateContainsPrivateKey"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "CheckForKeys"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = ["-----BEGIN (RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----"]
+Triage = "Red"
+
+# ---------------------------------------------------------------------------
+# Backup / archive / database dump files (FileEnumeration, Yellow)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "DatabaseDumpExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["sql", "mdf", "ldf", "sdf", "bak", "dmp"]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "GenericBackupArchiveExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["old", "orig", "backup"]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "VirtualMachineDiskImages"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["vmdk", "vhdx", "vhd", "ova", "ovf"]
+Triage = "Yellow"
+
+# ---------------------------------------------------------------------------
+# Script / content credential hunting (ContentsEnumeration)
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "ScriptAndConfigExtensionsForContentScan"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Relay"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["ps1", "psm1", "psd1", "cmd", "bat", "ini", "config", "conf", "yaml", "yml", "json", "env", "xml"]
+RelayTargets = [
+  "ConfigFileHardcodedCredentials",
+  "ConfigFileConnectionString",
+  "ContentCloudApiKeys",
+  "ContentGenericApiKey",
+  "ContentPrivateKeyMaterial",
+]
+
+[[ClassifierRules]]
+RuleName = "ConfigFileHardcodedCredentials"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = [
+  "(?i)\\bpass(word)?\\s*[:=]\\s*['\"]?[^\\s'\"]{4,}",
+  "(?i)\\b(pwd|pw)\\s*[:=]\\s*['\"]?[^\\s'\"]{4,}",
+]
+Triage = "Red"
+
+[[ClassifierRules]]
+RuleName = "ConfigFileConnectionString"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = [
+  "(?i)(connectionstring|conn[_-]?str)\\s*[:=]\\s*['\"]?.*(user id|uid|password|pwd)=",
+  "(?i)Data Source=.*;.*(User ID|Password)=",
+]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "ContentCloudApiKeys"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = [
+  "AKIA[0-9A-Z]{16}",
+  "(?i)aws_secret_access_key\\s*[:=]\\s*['\"]?[A-Za-z0-9/+=]{30,}",
+  "AIza[0-9A-Za-z\\-_]{35}",
+  "xox[baprs]-[0-9A-Za-z\\-]{10,}",
+]
+Triage = "Red"
+
+[[ClassifierRules]]
+RuleName = "ContentGenericApiKey"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = ["(?i)\\bapi[_-]?key\\s*[:=]\\s*['\"]?[A-Za-z0-9\\-_]{16,}"]
+Triage = "Yellow"
+
+[[ClassifierRules]]
+RuleName = "ContentPrivateKeyMaterial"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = ["-----BEGIN (RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "ContentHardcodedServiceAccountCreds"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = ["(?i)(runas|net use|New-Object System\\.Net\\.NetworkCredential).{0,80}(password|pwd)\\s*[:=]"]
+Triage = "Red"
+
+# ---------------------------------------------------------------------------
+# Path-level heuristics (FileEnumeration, Yellow) — directories that
+# conventionally hold deployment/config secrets even when the filename
+# itself is generic.
+# ---------------------------------------------------------------------------
+
+[[ClassifierRules]]
+RuleName = "PathLooksLikeCredentialStore"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Relay"
+MatchLocation = "Path"
+WordListType = "Regex"
+WordList = ["(?i)\\\\(secrets|credentials|vault|passwords)\\\\", "(?i)\\\\\\.ssh\\\\", "(?i)\\\\\\.aws\\\\"]
+RelayTargets = ["ConfigFileHardcodedCredentials", "ContentPrivateKeyMaterial"]
+
+[[ClassifierRules]]
+RuleName = "PathLooksLikeDeploymentArtifacts"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "Path"
+WordListType = "Regex"
+WordList = ["(?i)\\\\(deploy|deployment|ci|pipeline)\\\\"]
+Triage = "Yellow"

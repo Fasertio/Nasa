@@ -1,0 +1,1 @@
+Il tuo compito è quello di sviluppare un'applicazione in Rust chiamata "Nasa". E' un tool che mescola le funzionalità di https://github.com/SnaffCon/Snaffler e https://github.com/NetSPI/PowerHuntShares per avere una comprensione totale di tutte le shares possibili e di tutti i finding utili oltre che ai relativi permessi.

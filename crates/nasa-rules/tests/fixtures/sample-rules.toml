@@ -1,0 +1,38 @@
+# Small fixture ruleset for nasa-rules unit tests.
+# Not the production default-rules.toml.
+
+[[ClassifierRules]]
+RuleName = "SshPrivateKeyFileName"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Snaffle"
+MatchLocation = "FileName"
+WordListType = "Exact"
+WordList = ["id_rsa", "id_ed25519"]
+Triage = "Black"
+
+[[ClassifierRules]]
+RuleName = "DiscardImageExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Discard"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["jpg", "png"]
+Triage = "Green"
+
+[[ClassifierRules]]
+RuleName = "CertificateContainerExtensions"
+EnumerationScope = "FileEnumeration"
+MatchAction = "Relay"
+MatchLocation = "FileExtension"
+WordListType = "Exact"
+WordList = ["pem", "pfx"]
+RelayTargets = ["CertificateContainsPrivateKey"]
+
+[[ClassifierRules]]
+RuleName = "CertificateContainsPrivateKey"
+EnumerationScope = "ContentsEnumeration"
+MatchAction = "CheckForKeys"
+MatchLocation = "FileContentAsString"
+WordListType = "Regex"
+WordList = ["-----BEGIN (RSA |EC |)?PRIVATE KEY-----"]
+Triage = "Yellow"
