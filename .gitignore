@@ -1,5 +1,5 @@
 /target
 **/*.rs.bk
-Cargo.lock
 .vscode/
 *.pdb
+/sample-report-e2e/

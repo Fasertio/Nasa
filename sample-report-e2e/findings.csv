@@ -1,6 +1,0 @@
-host,share,path,rule_name,triage,snippet
-FILESRV01,Confidential$,Confidential$,ShareNameSensitiveAdmin,Red,confidential
-FILESRV01,Confidential$,\\FILESRV01\Confidential$\deploy\web.config,ConfigFileHardcodedCredentials,Red,password=hunter2
-FILESRV01,Confidential$,\\FILESRV01\Confidential$\deploy\web.config,PathLooksLikeDeploymentArtifacts,Yellow,\deploy\
-FILESRV01,Confidential$,\\FILESRV01\Confidential$\id_rsa,SshPrivateKeyFileName,Black,id_rsa
-FILESRV01,Confidential$,\\FILESRV01\Confidential$\secret.ppk,PuttyPrivateKeyExtension,Black,ppk
