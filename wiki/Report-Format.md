@@ -9,7 +9,9 @@ disagree with each other. Which formats get written is controlled by
 ## `report.html` — the dashboard
 
 A single self-contained HTML file (no external CSS/JS to carry around —
-open it straight from a file share or email it). Sections:
+open it straight from a file share or email it; everything, including
+the findings table's interactive behavior, is inlined in that one file
+and runs with no network access and no server). Sections:
 
 - **Executive summary** — hosts scanned, shares discovered, how many of
   those shares carry at least one excessive-privilege ACE, and a findings
@@ -22,11 +24,12 @@ open it straight from a file share or email it). Sections:
   are collected and reported separately because a share can look locked
   down at the share level while the underlying NTFS ACL is wide open, or
   vice versa).
-- **Findings table** — one row per triage result: host, share, full UNC
-  path, the rule name that produced it, its triage level, and a preview
-  of the matched content truncated to 200 characters. The preview is
-  capped deliberately — the report never embeds a full file's contents,
-  only enough to decide whether it's worth pulling the actual file.
+- **Findings table** — interactive (see below): one row per triage
+  result, with host, share, full UNC path, the rule name that produced
+  it, its triage level, and a preview of the matched content truncated
+  to 200 characters. The preview is capped deliberately — the report
+  never embeds a full file's contents, only enough to decide whether
+  it's worth pulling the actual file.
 - **Per-host breakdown** — hostname, DNS name and OS string (if AD
   discovery returned them), share count, how many of those are
   excessive-privilege, and finding count, one row per host.
@@ -35,6 +38,59 @@ This is what you open first during triage. Sort/scan by triage severity
 in the findings table, then cross-reference the share each finding is
 in against the excessive-privilege table — a Black finding sitting in a
 share that's also `Everyone`-readable is your highest-priority lead.
+
+### The findings table is interactive
+
+Unlike the other three sections (which are plain static HTML), the
+findings table is a small client-side app, hand-written in vanilla
+JavaScript with no build step and no external libraries — inspired by
+the analyst workflow in
+[SnafflerParser](https://github.com/zh54321/SnafflerParser), a
+PowerShell tool that post-processes Snaffler's own output into a
+browsable report, but written from scratch against `nasa`'s own data
+shape. Everything below works fully offline, in the one HTML file:
+
+- **Filters** (top of the table, all compose together, apply live as
+  you type/toggle): severity (multi-select checkboxes, Black through
+  Green), file extension (derived from each finding's path), host, and
+  share. A free-text **search box** matches case-insensitively against
+  path, rule name, and matched content; matches are **highlighted**
+  inline with `<mark>`.
+- **Sorting**: click any of the Host / Share / Path / Rule / Triage
+  column headers to sort by it; click again to reverse direction. The
+  default sort is triage severity (Black → Red → Yellow → Green), then
+  host.
+- **Pagination**: 50 rows per page by default, with a 25/50/100/All
+  page-size selector and prev/next controls, applied after
+  filtering/sorting.
+- **Review workflow**: each row has a `★ Flagged` and a `✓ Done` toggle
+  for marking findings during triage. This state is saved in the
+  browser's `localStorage`, keyed by report generation time so a
+  different scan's report doesn't inherit stale review state when
+  opened in the same browser — but re-opening *this exact* report file
+  later, in the same browser, remembers it. **This state lives in your
+  browser only.** It is not written back into the HTML file, not synced
+  anywhere, and not visible to a teammate who opens the same file on
+  their own machine. If you need to share triage progress, communicate
+  it some other way (ticket, chat, a copy of the report with notes).
+- **Copy UNC path** / **Copy parent path**: per-row buttons that copy
+  the finding's path (or its parent directory) to the clipboard via
+  `navigator.clipboard.writeText`. These always work — no filesystem
+  access is needed, it's pure clipboard I/O.
+- **Open parent folder**: a best-effort `file://` link to the finding's
+  parent directory. Whether this actually opens anything depends on the
+  browser and OS allowing `file://` → UNC navigation (`file://host/share/path`
+  style) — some browsers block this by default, especially for
+  cross-origin UNC paths, and there is no way around that from a static
+  HTML file. There is deliberately no "download file" button: the
+  report never embeds file bytes (only the 200-character snippet
+  above), so a true download isn't possible without re-reaching the
+  original share, which this single file can't do.
+
+None of this changes what data is in the report. The interactive layer
+reads the exact same findings that would be in `findings.csv` /
+`report.json` — it's a different way to browse the same facts, not an
+additional data source.
 
 ## CSV files
 
