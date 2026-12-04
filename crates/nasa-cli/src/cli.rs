@@ -73,6 +73,11 @@ pub struct Args {
     /// enumeration.
     #[arg(long)]
     pub include_admin_shares: bool,
+
+    /// Suppress the startup ASCII art banner (useful for scripted or
+    /// piped invocations where it would just be log noise).
+    #[arg(long)]
+    pub no_banner: bool,
 }
 
 impl Args {

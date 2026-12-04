@@ -20,6 +20,9 @@ use cli::Args;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if !args.no_banner {
+        print_banner();
+    }
     init_tracing();
 
     let credentials = args.credentials()?;
@@ -76,4 +79,34 @@ fn init_tracing() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+}
+
+/// Prints the startup ASCII art banner: a block-letter "NASA" wordmark
+/// plus a small rocket/star decoration, in the same blue-leaning palette
+/// as `nasa-report`'s HTML dashboard theme. Suppressed by `--no-banner`.
+///
+/// Uses raw ANSI truecolor escape codes directly rather than pulling in
+/// a terminal-color crate: it's one static string, and this project
+/// already assumes a modern (VT100-capable) Windows 10+ terminal.
+fn print_banner() {
+    const ACCENT: &str = "\x1b[1m\x1b[38;2;79;140;255m"; // bold, --sh-accent #4f8cff
+    const DIM: &str = "\x1b[38;2;147;164;195m"; // --sh-text-dim #93a4c3
+    const STAR: &str = "\x1b[38;2;255;204;77m"; // --sh-badge-yellow #ffcc4d
+    const RESET: &str = "\x1b[0m";
+
+    println!("{STAR}        .        *        .    *{RESET}");
+    println!("{ACCENT} _   _    _    ____    _   {RESET}");
+    println!("{ACCENT}| \\ | |  / \\  / ___|  / \\  {RESET}");
+    println!("{ACCENT}|  \\| | / _ \\ \\___ \\ / _ \\ {RESET}");
+    println!("{ACCENT}| |\\  |/ ___ \\ ___) / ___ \\{RESET}");
+    println!("{ACCENT}|_| \\_/_/   \\_\\____/_/   \\_\\{RESET}");
+    println!("{DIM}                /\\{RESET}");
+    println!("{DIM}               /  \\{RESET}");
+    println!("{DIM}              |----|  AD Share Recon{RESET}");
+    println!("{DIM}              |----|  & Content Triage{RESET}");
+    println!("{DIM}             /\\    /\\{RESET}");
+    println!("{DIM}            /  \\  /  \\{RESET}");
+    println!("{STAR}    *    .        *        .{RESET}");
+    println!();
+    println!("{ACCENT}Rocketing....{RESET}");
 }
