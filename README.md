@@ -1,137 +1,146 @@
 # nasa
 
 Windows-only Rust tool for Active Directory share recon during engagements.
-It merges two kinds of analysis that are usually done with two separate
-tools:
+It does the job normally split across two tools: it audits SMB share ACLs
+the way PowerHuntShares does, and it walks the files inside those shares
+and triages them for interesting content the way Snaffler does — both in
+one binary, one scan, one report.
 
-- **Share ACL auditing**, in the spirit of PowerHuntShares: enumerate every
-  SMB share reachable from a set of AD computers and flag excessive
-  privileges (e.g. `Everyone` or `Domain Users` with read/write on a share).
-- **Recursive file/content triage**, in the spirit of Snaffler: walk the
-  files inside those shares and classify them with a TOML-configurable rule
-  engine (interesting filenames, extensions, paths, and file content).
+The two halves feed each other but stay conceptually separate. The ACL
+auditor enumerates every share on every reachable host and flags shares
+where `Everyone`, `Authenticated Users`, `BUILTIN\Users`, `Domain Users`,
+or `Domain Computers` has read or write access — the "excessive privilege"
+vocabulary PowerHuntShares uses. The file triage engine then recurses into
+those shares and classifies files by name, extension, path, and content
+against a TOML rule set modeled on Snaffler's: a rule can `Discard` a
+match (obvious noise, stop looking), `Snaffle` it (emit a finding),
+`Relay` it to another rule for a closer look (e.g. "this extension looks
+like a cert, now check if it actually embeds a private key"), or
+`CheckForKeys` on parsed certificate content.
 
-`nasa` only reimplements the *documented behavior and file formats* of
-those tools (rule shape, excessive-privilege vocabulary, triage levels). No
-source from PowerHuntShares (custom "Other" license) or Snaffler (GPL-3.0)
-is copied or vendored anywhere in this repository.
+`nasa` reimplements the *documented behavior* of PowerHuntShares and
+Snaffler — the excessive-privilege definition, the rule shape, the triage
+levels — from scratch. No source from either tool is vendored:
+PowerHuntShares ships under a custom "Other" license and Snaffler under
+GPL-3.0, both incompatible with shipping this as MIT.
 
-This is a defensive/engagement tool for authorized penetration testing and
-red team engagements only.
+This is a tool for authorized penetration testing and red team engagements.
+Point it at a domain you don't have permission to test and you own
+whatever happens next.
 
-## Status
+## Architecture
 
-Vertical slice complete: every crate has real logic, wired end-to-end by
-`nasa-cli`. `cargo build --workspace --release` produces a working
-`nasa.exe`. Live AD/SMB environment testing has not been performed
-yet -- see [Known gaps](#known-gaps).
-
-## Crate map
+Seven crates in one Cargo workspace, one binary (`nasa`):
 
 | Crate | Responsibility |
 |---|---|
-| `nasa-core` | Shared types: targets, shares, ACEs, severity, findings, errors. Implements `is_excessive_privilege`. |
-| `nasa-discovery` | AD computer discovery (`ldap3`), TCP 445/139 reachability filter, target-list-file fallback. |
-| `nasa-smb` | Windows-native share enumeration and ACL collection (`NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW`) via the `windows` crate. |
-| `nasa-rules` | Snaffler-style TOML classifier rule engine and its `default-rules.toml`. |
-| `nasa-scanner` | Orchestrates discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded host concurrency. |
-| `nasa-report` | HTML/CSV/JSON report generation mirroring PowerHuntShares' summary/detail structure. |
-| `nasa-cli` (bin: `nasa`) | `clap`-based command-line entry point wiring the above together. |
+| `nasa-core` | Shared types — targets, shares, ACEs, severity, findings — and `is_excessive_privilege`, the one function that decides what counts as an overly broad grant. No I/O. |
+| `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback. |
+| `nasa-smb` | Native Win32 share enumeration and ACL collection — `NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW` — via the `windows` crate. The reason this tool doesn't run on Linux. |
+| `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Rules-Engine.md](wiki/Rules-Engine.md). |
+| `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore. |
+| `nasa-report` | Builds one `ReportModel` from scan results and renders it to HTML, CSV, and JSON so the three formats can't drift apart. |
+| `nasa-cli` (bin: `nasa`) | `clap`-derive command-line entry point wiring all of the above together. |
 
-## Requirements
+The Win32-native `nasa-smb` crate is the architectural decision worth
+calling out: it means no cross-platform build, but also no dependency on
+a userspace SMB client library and direct access to the Windows ACL APIs
+that actually describe a share's security descriptor. Full rationale and
+the rest of the limitations list live in
+[wiki/Architecture-and-Limitations.md](wiki/Architecture-and-Limitations.md).
 
-- Windows (the `nasa-smb` crate depends on native Win32 APIs; there is
-  no cross-platform fallback).
-- Rust, edition 2021.
+## Building it
 
-## Install / build
+Requires Windows and a Rust toolchain (edition 2021; developed against
+rustc 1.100). There's no cross-compilation path — `nasa-smb` calls Win32
+APIs directly, so this doesn't build for Linux or macOS targets.
 
 ```sh
 cargo build --release -p nasa-cli
-# binary at target\release\nasa.exe
+# binary lands at target/release/nasa.exe
 ```
 
-## Usage
+See [wiki/Installation.md](wiki/Installation.md) for the longer version.
 
-`nasa` needs exactly one of `--domain` (AD computer discovery) or
-`--targets` (a plain target-list file) to know what to scan. Credentials
-default to the current Windows session; pass `--username`/`--password`
+## First run
+
+`nasa` needs exactly one of `--domain` (AD computer discovery over LDAP)
+or `--targets` (a flat host list) to know what to scan. Credentials
+default to the current Windows session; add `--username`/`--password`
 (with `--domain`) for explicit creds.
 
-```
-nasa: AD share recon CLI combining PowerHuntShares-style share ACL auditing with Snaffler-style file/content triage
-
-Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>>
-
-Options:
-      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Mutually exclusive with `--targets`
-      --dc <DC>                        Domain controller to bind against; defaults to `--domain` itself. Only meaningful together with `--domain`
-      --username <USERNAME>            Username for explicit credentials (requires `--password` and `--domain`). Omit both `--username` and `--password` to use the current Windows session's identity
-      --password <PASSWORD>            Password for explicit credentials (requires `--username`)
-      --targets <TARGETS>              Plain target-list file (one hostname/IP per line), as an alternative to `--domain` AD discovery
-      --threads <THREADS>              Number of hosts scanned concurrently [default: 20]
-      --rules <RULES>                  Path to a custom classifier rule TOML file. Defaults to the ruleset embedded in this binary
-      --output-dir <OUTPUT_DIR>        Directory the report files are written into [default: nasa-report]
-      --formats <FORMATS>              Comma-separated list of report formats to emit [default: html,csv,json]
-      --max-file-size <MAX_FILE_SIZE>  Files larger than this (in bytes) are classified by name/extension/path only; their content is never read [default: 10485760]
-      --skip-content                   Skip content scanning entirely (share/filename recon only, matching PowerHuntShares' share-only mode and Snaffler's `-n`)
-      --include-admin-shares           Include administrative shares (`ADMIN$`, `IPC$`, `C$`, ...) in enumeration
-  -h, --help                           Print help
-  -V, --version                        Print version
-```
-
-### Example invocations
-
-Scan an AD domain under the current session's identity, every default
-format, into `.\report`:
+Scan an entire AD domain under the current session's identity, writing
+every report format to `./report`:
 
 ```sh
 nasa.exe --domain corp.local --output-dir report
 ```
 
 Scan a fixed host list with explicit credentials, HTML only, skipping
-content scanning (share/filename recon only, like `PowerHuntShares`'
-share-only mode or Snaffler's `-n`):
+content scanning entirely — equivalent to PowerHuntShares' share-only
+mode or Snaffler's `-n`:
 
 ```sh
-nasa.exe --targets hosts.txt --domain corp.local --username svc-scan \
-    --password '***' --formats html --skip-content
+nasa.exe --targets hosts.txt --domain corp.local --username svc-scan ^
+    --password "***" --formats html --skip-content
 ```
 
-Cap content scanning at 2 MiB per file, with a custom ruleset and 50
-concurrent hosts:
+Full AD discovery against a specific DC, a custom rule set, and 50
+concurrent hosts instead of the default 20:
 
 ```sh
-nasa.exe --domain corp.local --rules my-rules.toml \
-    --max-file-size 2097152 --threads 50
+nasa.exe --domain corp.local --dc dc01.corp.local --rules my-rules.toml --threads 50
 ```
 
-### Example output layout
+Open `report/report.html` first — it's the dashboard: executive summary,
+the excessive-privilege share table, the findings table by triage level,
+and a per-host breakdown. The CSVs and `report.json` carry the same data
+for scripting or feeding into other tooling. Step-by-step walkthrough of
+what to open and in what order: [wiki/Quick-Start.md](wiki/Quick-Start.md).
+
+## Flags
 
 ```
-report/
-├── report.html                       # self-contained dashboard (open in a browser)
-├── report.json                       # full report model, for machine consumption
-├── executive-summary.csv
-├── excessive-privilege-shares.csv
-├── findings.csv
-└── hosts.csv
+Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>>
+
+      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Mutually exclusive with `--targets`
+      --dc <DC>                        Domain controller to bind against; defaults to `--domain` itself
+      --username <USERNAME>            Username for explicit credentials (requires `--password` and `--domain`)
+      --password <PASSWORD>            Password for explicit credentials (requires `--username`)
+      --targets <TARGETS>              Plain target-list file (one hostname/IP per line), instead of `--domain` AD discovery
+      --threads <THREADS>              Hosts scanned concurrently [default: 20]
+      --rules <RULES>                  Path to a custom classifier rule TOML file. Defaults to the embedded ruleset
+      --output-dir <OUTPUT_DIR>        Directory the report files are written into [default: nasa-report]
+      --formats <FORMATS>              Comma-separated report formats to emit [default: html,csv,json]
+      --max-file-size <MAX_FILE_SIZE>  Files larger than this (bytes) are classified by name/extension/path only, never read [default: 10485760]
+      --skip-content                   Skip content scanning entirely (share/filename recon only)
+      --include-admin-shares           Include ADMIN$, IPC$, C$, ... in enumeration
+  -h, --help                           Print help
+  -V, --version                        Print version
 ```
 
-## Known gaps
+Every flag, with its default and a "when would I actually use this"
+example, is in [wiki/CLI-Reference.md](wiki/CLI-Reference.md).
 
-- **No live AD/SMB environment testing has been performed.** The pipeline
-  is verified end-to-end against a local fixture directory standing in
-  for a share (`crates/nasa-scanner/tests/e2e_pipeline.rs`), and
-  every crate has unit/integration tests, but nobody has yet pointed this
-  tool at a real domain controller or file server. Validate against a
-  lab domain before relying on it in an engagement.
-- `Credentials::CurrentSession` performs an anonymous LDAP bind rather
-  than a true SSPI/Kerberos bind under the caller's session token (see
-  `nasa-discovery`'s `Credentials` docs); LDAPS/TLS and
-  Kerberos/GSSAPI auth are out of scope for the current implementation.
-- AD discovery has no DNS SRV lookup for the domain controller: pass
-  `--dc` explicitly on multi-DC domains.
+## Known limitations
+
+No live AD/SMB environment has been used to test this yet. The pipeline is
+verified end-to-end against a local fixture directory standing in for a
+share (`crates/nasa-scanner/tests/e2e_pipeline.rs`), and every crate has
+unit and integration tests, but nobody has pointed this at a real domain
+controller or file server. Validate against a lab domain before relying
+on it during an engagement.
+
+`Credentials::CurrentSession` — the default when you don't pass
+`--username`/`--password` — does an anonymous LDAP simple bind, not a
+real Kerberos/SSPI bind under your logon session's token. There is no
+LDAPS/TLS support, so an explicit-credential bind goes out as a plaintext
+LDAP simple bind unless the transport is encrypted some other way. There
+is no DNS SRV-based DC auto-discovery — on a multi-DC domain, pass `--dc`
+explicitly or you'll bind against whatever `--domain` resolves to first.
+
+Full list, with the reasoning behind each gap, in
+[wiki/Architecture-and-Limitations.md](wiki/Architecture-and-Limitations.md).
 
 ## License
 
