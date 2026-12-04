@@ -9,12 +9,14 @@
 #![deny(missing_docs)]
 #![warn(clippy::all)]
 
+mod cidr_sweep;
 mod credentials;
 mod discover;
 mod error;
 mod reachability;
 mod targets_file;
 
+pub use cidr_sweep::hosts_from_cidr;
 pub use credentials::Credentials;
 pub use discover::discover;
 pub use error::DiscoveryError;

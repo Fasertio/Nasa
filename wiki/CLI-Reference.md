@@ -5,18 +5,18 @@ actually prints, trust the binary — this file can go stale, `--help`
 can't.
 
 ```
-Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>>
+Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 ```
 
-`--domain` and `--targets` form a required, mutually exclusive group:
-you must pass exactly one.
+`--domain`, `--targets` and `--cidr` form a required, mutually exclusive
+group: you must pass exactly one.
 
 ## `--domain <DOMAIN>`
 
 AD domain to query for computer objects (e.g. `corp.local`). Triggers
 LDAP-based discovery: binds to the domain (or `--dc`, if given), searches
 `(objectClass=computer)` over the domain's subtree, and scans every
-computer object returned. Mutually exclusive with `--targets`.
+computer object returned. Mutually exclusive with `--targets`/`--cidr`.
 
 Use this when you have domain visibility and want full coverage without
 hand-maintaining a host list.
@@ -49,11 +49,43 @@ the transport.
 ## `--targets <TARGETS>`
 
 Plain target-list file, one hostname or IP per line, as an alternative to
-`--domain` AD discovery. Mutually exclusive with `--domain`.
+`--domain` AD discovery. Mutually exclusive with `--domain`/`--cidr`.
 
 Use this when you already have a host list from another phase of the
 engagement (BloodHound, nmap, a scope doc) and don't need or want AD
 discovery.
+
+## `--cidr <CIDR>`
+
+Sweep every usable host address in a CIDR range (e.g. `10.0.0.0/24`)
+directly for SMB reachability, independent of AD. For each address, probes
+TCP ports 445/139 exactly like the other two discovery sources — there's
+no AD or DNS data to attach, so each host shows up in the report as its
+bare IP. Mutually exclusive with `--domain`/`--targets`.
+
+IPv4 ranges with a prefix shorter than `/31` exclude the network and
+broadcast addresses; IPv6 CIDRs are rejected outright rather than
+mis-enumerated (not implemented, on purpose — see
+[Architecture and Limitations](Architecture-and-Limitations.md)).
+
+Ranges larger than a `/16` (65536 addresses) are rejected by default —
+that's 65536+ SMB connect attempts, and an accidental `/8` would be 16
+million, which is both a self-inflicted denial-of-service and something
+that lights up every IDS in range. Pass `--allow-large-sweep` if you
+genuinely mean to sweep that much.
+
+Use this for the host that AD discovery can never see: a NAS appliance, a
+workgroup machine, a Linux/Samba server, or a box that was decommissioned
+from the domain but still serves shares — none of these have an AD
+computer object, so `--domain` mode is structurally blind to them. You do
+need to already know which subnet to sweep; `--cidr` finds live SMB hosts
+in a range you give it, it doesn't discover your network layout for you.
+
+## `--allow-large-sweep`
+
+Lifts the `--cidr` safety cap that rejects ranges larger than a `/16`.
+Only meaningful together with `--cidr` (clap enforces
+`requires = "cidr"`). Ignored, and harmless, with `--domain`/`--targets`.
 
 ## `--threads <THREADS>` (default: `20`)
 

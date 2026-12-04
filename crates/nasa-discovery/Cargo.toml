@@ -13,4 +13,6 @@ thiserror = { workspace = true }
 # features: this crate only needs plain-TCP LDAP simple bind. LDAPS/TLS
 # and Kerberos/GSSAPI are a known gap, see crate docs.
 ldap3 = { version = "0.12", default-features = false }
+# CIDR parsing/enumeration for `--cidr` sweeps. Only this crate needs it.
+ipnetwork = "0.20"
 

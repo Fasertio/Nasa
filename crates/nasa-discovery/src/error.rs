@@ -28,4 +28,35 @@ pub enum DiscoveryError {
         #[source]
         source: io::Error,
     },
+
+    /// The `--cidr` argument could not be parsed as a CIDR range.
+    #[error("`{input}` is not a valid CIDR range: {source}")]
+    CidrParse {
+        /// The raw string that failed to parse.
+        input: String,
+        /// Underlying parse error.
+        #[source]
+        source: ipnetwork::IpNetworkError,
+    },
+
+    /// The `--cidr` range is IPv6, which this crate does not enumerate.
+    #[error("`{input}` is an IPv6 range; --cidr only supports IPv4 sweeps")]
+    CidrIpv6Unsupported {
+        /// The raw string that was rejected.
+        input: String,
+    },
+
+    /// The `--cidr` range exceeds the default safety cap and
+    /// `allow_large_sweep` was not set.
+    #[error(
+        "`{input}` contains {size} candidate addresses, which exceeds the \
+         default safety cap of a /16 (65536 addresses); pass \
+         --allow-large-sweep to proceed anyway"
+    )]
+    CidrTooLarge {
+        /// The raw string that was rejected.
+        input: String,
+        /// Number of candidate host addresses in the range.
+        size: u64,
+    },
 }

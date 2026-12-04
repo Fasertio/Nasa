@@ -35,7 +35,7 @@ Seven crates in one Cargo workspace, one binary (`nasa`):
 | Crate | Responsibility |
 |---|---|
 | `nasa-core` | Shared types — targets, shares, ACEs, severity, findings — and `is_excessive_privilege`, the one function that decides what counts as an overly broad grant. No I/O. |
-| `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback. |
+| `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback and the `--cidr` direct-sweep source. |
 | `nasa-smb` | Native Win32 share enumeration and ACL collection — `NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW` — via the `windows` crate. The reason this tool doesn't run on Linux. |
 | `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Rules-Engine.md](wiki/Rules-Engine.md). |
 | `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore. |
@@ -64,10 +64,11 @@ See [wiki/Installation.md](wiki/Installation.md) for the longer version.
 
 ## First run
 
-`nasa` needs exactly one of `--domain` (AD computer discovery over LDAP)
-or `--targets` (a flat host list) to know what to scan. Credentials
-default to the current Windows session; add `--username`/`--password`
-(with `--domain`) for explicit creds.
+`nasa` needs exactly one of `--domain` (AD computer discovery over LDAP),
+`--targets` (a flat host list), or `--cidr` (a direct SMB sweep of an IP
+range, independent of AD) to know what to scan. Credentials default to
+the current Windows session; add `--username`/`--password` (with
+`--domain`) for explicit creds.
 
 Scan an entire AD domain under the current session's identity, writing
 every report format to `./report`:
@@ -92,6 +93,13 @@ concurrent hosts instead of the default 20:
 nasa.exe --domain corp.local --dc dc01.corp.local --rules my-rules.toml --threads 50
 ```
 
+Sweep a subnet directly for SMB hosts that will never show up in AD — a
+NAS appliance, a workgroup machine, a Linux/Samba box:
+
+```sh
+nasa.exe --cidr 10.0.5.0/24 --skip-content
+```
+
 Open `report/report.html` first — it's the dashboard: executive summary,
 the excessive-privilege share table, the findings table by triage level,
 and a per-host breakdown. The CSVs and `report.json` carry the same data
@@ -101,13 +109,15 @@ what to open and in what order: [wiki/Quick-Start.md](wiki/Quick-Start.md).
 ## Flags
 
 ```
-Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>>
+Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 
-      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Mutually exclusive with `--targets`
+      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Mutually exclusive with `--targets`/`--cidr`
       --dc <DC>                        Domain controller to bind against; defaults to `--domain` itself
       --username <USERNAME>            Username for explicit credentials (requires `--password` and `--domain`)
       --password <PASSWORD>            Password for explicit credentials (requires `--username`)
       --targets <TARGETS>              Plain target-list file (one hostname/IP per line), instead of `--domain` AD discovery
+      --cidr <CIDR>                    Sweep every host address in a CIDR range (e.g. `10.0.0.0/24`) for SMB reachability, independent of AD
+      --allow-large-sweep              Lift the `--cidr` safety cap rejecting ranges larger than a /16 (requires `--cidr`)
       --threads <THREADS>              Hosts scanned concurrently [default: 20]
       --rules <RULES>                  Path to a custom classifier rule TOML file. Defaults to the embedded ruleset
       --output-dir <OUTPUT_DIR>        Directory the report files are written into [default: nasa-report]

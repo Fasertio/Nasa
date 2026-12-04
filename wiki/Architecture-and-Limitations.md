@@ -18,14 +18,22 @@ decides whether an ACE is "excessive": true if the principal is one of
 group, even `BUILTIN\Administrators` — is represented as
 `AcePrincipal::Other` and is never flagged, no matter what it's granted.
 
-**`nasa-discovery`** — turns `--domain` or `--targets` into a list of
-hosts to scan. For `--domain`, it opens an LDAP connection (`ldap3`) to
-`--dc` (or `--domain` itself), performs a simple bind, and searches
-`(objectClass=computer)` over the domain's base DN, pulling `dNSHostName`,
-`operatingSystem`, and `name` for each result. It then filters that list
-(or the `--targets` file's list) down to hosts that actually answer on
-TCP 445 or 139, so the scanner doesn't burn time retrying dead hosts
-later in the pipeline.
+**`nasa-discovery`** — turns `--domain`, `--targets`, or `--cidr` into a
+list of hosts to scan. For `--domain`, it opens an LDAP connection
+(`ldap3`) to `--dc` (or `--domain` itself), performs a simple bind, and
+searches `(objectClass=computer)` over the domain's base DN, pulling
+`dNSHostName`, `operatingSystem`, and `name` for each result — this
+source is scoped strictly to AD computer objects, so anything that was
+never domain-joined (or was removed from AD but still runs a share) is
+invisible to it, full stop. `--cidr` sidesteps that: it enumerates every
+usable address in the given IPv4 range directly, with no AD/DNS lookup
+at all, which is exactly the gap for a NAS appliance, workgroup machine,
+or Linux/Samba box — but it only covers subnets you already know to
+sweep, so it doesn't replace AD discovery for "I don't know my own
+network layout" situations. Either source's host list (or the
+`--targets` file's list) is then filtered down to hosts that actually
+answer on TCP 445 or 139, so the scanner doesn't burn time retrying dead
+hosts later in the pipeline.
 
 **`nasa-smb`** — the only crate that can't be built for a non-Windows
 target, because it's a thin, direct wrapper around three Win32 APIs:

@@ -20,6 +20,15 @@ pub enum DiscoverySource {
     },
     /// Load a plain target-list file instead of querying AD.
     TargetsFile(PathBuf),
+    /// Sweep every usable host address in a CIDR range directly,
+    /// independent of AD, probing each one for SMB reachability.
+    CidrSweep {
+        /// CIDR range to sweep (e.g. `10.0.0.0/24`).
+        cidr: String,
+        /// Lifts the default safety cap rejecting ranges larger than a
+        /// `/16` (65536 addresses).
+        allow_large_sweep: bool,
+    },
 }
 
 /// Configuration for one end-to-end [`crate::run_scan`] invocation.

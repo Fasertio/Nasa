@@ -15,10 +15,10 @@ use crate::formats::ReportFormat;
 /// ACL auditing with Snaffler-style file/content triage.
 #[derive(Debug, Parser)]
 #[command(name = "nasa", version, about)]
-#[command(group(ArgGroup::new("target_source").args(["domain", "targets"]).required(true)))]
+#[command(group(ArgGroup::new("target_source").args(["domain", "targets", "cidr"]).required(true)))]
 pub struct Args {
     /// AD domain to query for computer objects (e.g. `corp.local`).
-    /// Mutually exclusive with `--targets`.
+    /// Mutually exclusive with `--targets`/`--cidr`.
     #[arg(long)]
     pub domain: Option<String>,
 
@@ -41,6 +41,18 @@ pub struct Args {
     /// alternative to `--domain` AD discovery.
     #[arg(long)]
     pub targets: Option<PathBuf>,
+
+    /// Sweep every usable host address in a CIDR range (e.g.
+    /// `10.0.0.0/24`) directly, independent of AD discovery. Useful for
+    /// non-domain-joined SMB hosts (NAS appliances, workgroup machines,
+    /// Linux/Samba servers) that never have an AD computer object.
+    #[arg(long)]
+    pub cidr: Option<String>,
+
+    /// Lifts the default safety cap that rejects `--cidr` ranges larger
+    /// than a `/16` (65536 addresses). Only meaningful with `--cidr`.
+    #[arg(long, requires = "cidr")]
+    pub allow_large_sweep: bool,
 
     /// Number of hosts scanned concurrently.
     #[arg(long, default_value_t = 20)]
@@ -107,11 +119,17 @@ impl Args {
         }
     }
 
-    /// Resolves how the initial host list is obtained: AD discovery, or
-    /// the target-list-file fallback. Clap's `target_source` arg group
-    /// guarantees exactly one of `--domain`/`--targets` was given.
+    /// Resolves how the initial host list is obtained: AD discovery, the
+    /// target-list-file fallback, or a direct CIDR sweep. Clap's
+    /// `target_source` arg group guarantees exactly one of
+    /// `--domain`/`--targets`/`--cidr` was given.
     pub fn discovery_source(&self) -> DiscoverySource {
-        if let Some(targets) = &self.targets {
+        if let Some(cidr) = &self.cidr {
+            DiscoverySource::CidrSweep {
+                cidr: cidr.clone(),
+                allow_large_sweep: self.allow_large_sweep,
+            }
+        } else if let Some(targets) = &self.targets {
             DiscoverySource::TargetsFile(targets.clone())
         } else {
             DiscoverySource::ActiveDirectory {

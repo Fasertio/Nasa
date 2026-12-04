@@ -121,5 +121,14 @@ async fn resolve_targets(
                 source,
             })
         }
+        DiscoverySource::CidrSweep {
+            cidr,
+            allow_large_sweep,
+        } => nasa_discovery::hosts_from_cidr(cidr, *allow_large_sweep).map_err(|source| {
+            ScannerError::Cidr {
+                cidr: cidr.clone(),
+                source,
+            }
+        }),
     }
 }

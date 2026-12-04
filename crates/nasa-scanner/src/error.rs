@@ -30,6 +30,17 @@ pub enum ScannerError {
         source: nasa_discovery::DiscoveryError,
     },
 
+    /// Resolving the `--cidr` host list failed (malformed range, IPv6
+    /// range, or a range exceeding the safety cap).
+    #[error("CIDR sweep of `{cidr}` failed: {source}")]
+    Cidr {
+        /// The CIDR string that was given.
+        cidr: String,
+        /// Underlying discovery error.
+        #[source]
+        source: nasa_discovery::DiscoveryError,
+    },
+
     /// Enumerating a host's shares failed.
     #[error("share enumeration failed on `{host}`: {source}")]
     ShareEnum {
