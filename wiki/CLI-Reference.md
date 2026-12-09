@@ -8,15 +8,20 @@ can't.
 Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 ```
 
-`--domain`, `--targets` and `--cidr` form a required, mutually exclusive
-group: you must pass exactly one.
+`--domain`, `--targets` and `--cidr` form a required `ArgGroup` (one or
+more must be given). `--domain` and `--cidr` are composable — give both
+and `nasa` runs AD discovery and the CIDR sweep in the same invocation,
+merging the resulting host lists. `--targets` conflicts with both of
+them (`conflicts_with_all`): it's an operator-supplied list, not a
+discovery mechanism, so it doesn't combine with the other two.
 
 ## `--domain <DOMAIN>`
 
 AD domain to query for computer objects (e.g. `corp.local`). Triggers
 LDAP-based discovery: binds to the domain (or `--dc`, if given), searches
 `(objectClass=computer)` over the domain's subtree, and scans every
-computer object returned. Mutually exclusive with `--targets`/`--cidr`.
+computer object returned. Composable with `--cidr` in the same run;
+mutually exclusive with `--targets`.
 
 Use this when you have domain visibility and want full coverage without
 hand-maintaining a host list.
@@ -49,7 +54,9 @@ the transport.
 ## `--targets <TARGETS>`
 
 Plain target-list file, one hostname or IP per line, as an alternative to
-`--domain` AD discovery. Mutually exclusive with `--domain`/`--cidr`.
+`--domain`/`--cidr` discovery. Conflicts with both (`conflicts_with_all =
+["domain", "cidr"]`): a target list is an operator-supplied list, not a
+discovery mechanism, so it never combines with the others.
 
 Use this when you already have a host list from another phase of the
 engagement (BloodHound, nmap, a scope doc) and don't need or want AD
@@ -61,7 +68,8 @@ Sweep every usable host address in a CIDR range (e.g. `10.0.0.0/24`)
 directly for SMB reachability, independent of AD. For each address, probes
 TCP ports 445/139 exactly like the other two discovery sources — there's
 no AD or DNS data to attach, so each host shows up in the report as its
-bare IP. Mutually exclusive with `--domain`/`--targets`.
+bare IP. Composable with `--domain` in the same run; mutually exclusive
+with `--targets`.
 
 IPv4 ranges with a prefix shorter than `/31` exclude the network and
 broadcast addresses; IPv6 CIDRs are rejected outright rather than
@@ -80,6 +88,34 @@ from the domain but still serves shares — none of these have an AD
 computer object, so `--domain` mode is structurally blind to them. You do
 need to already know which subnet to sweep; `--cidr` finds live SMB hosts
 in a range you give it, it doesn't discover your network layout for you.
+
+## Combining `--domain` and `--cidr`
+
+Both flags may be given in the same invocation: `nasa` runs AD discovery
+and the CIDR sweep (CIDR first, since expanding a range is instant local
+computation while the LDAP call has real network latency), then merges
+the two host lists before the SMB-reachability filter runs.
+
+```sh
+nasa.exe --domain corp.local --cidr 10.0.0.0/24 --skip-content
+```
+
+The merge is useful for exactly the case AD-only or CIDR-only coverage
+each miss: "everything AD knows about, plus whatever's actually listening
+on this subnet that AD doesn't know about" — in one run instead of two
+separate scans you'd have to reconcile by hand.
+
+**Dedup is honest, not clever.** The merge drops a host from the second
+source only if it's an exact, case-insensitive match on `hostname` (or
+`dns_name`, when both sides have one) against a host already added from
+an earlier source. There is no reverse-DNS or name-resolution step. So if
+AD reports a computer as `SRV01` and the CIDR sweep finds the same
+physical machine at `10.0.0.5`, `nasa` has no way to know they're the
+same host — **it will scan that box twice**, once under each label, and
+the report will show it as two separate entries. This is a known,
+deliberate limitation: avoid overlap by scoping `--cidr` to ranges you
+know AD doesn't already cover, or by accepting the double-scan as a minor
+cost of broader coverage.
 
 ## `--allow-large-sweep`
 

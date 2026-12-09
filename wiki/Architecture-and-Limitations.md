@@ -30,10 +30,18 @@ usable address in the given IPv4 range directly, with no AD/DNS lookup
 at all, which is exactly the gap for a NAS appliance, workgroup machine,
 or Linux/Samba box — but it only covers subnets you already know to
 sweep, so it doesn't replace AD discovery for "I don't know my own
-network layout" situations. Either source's host list (or the
-`--targets` file's list) is then filtered down to hosts that actually
-answer on TCP 445 or 139, so the scanner doesn't burn time retrying dead
-hosts later in the pipeline.
+network layout" situations. `--domain` and `--cidr` are composable in
+`nasa-scanner` (unlike `--targets`, which is a separate, mutually
+exclusive mode): when both are given, both run and their host lists are
+merged by an exact, case-insensitive match on hostname/DNS name. That
+dedup is deliberately literal, not clever — there's no reverse-DNS step,
+so it cannot recognize that AD's `SRV01` and the sweep's `10.0.0.5` are
+the same physical host; combining the two sources **can and will scan
+such a host twice**, once under each label, unless the operator already
+knows to scope `--cidr` around what AD already covers. Either source's
+host list (or the `--targets` file's list) is then filtered down to
+hosts that actually answer on TCP 445 or 139, so the scanner doesn't burn
+time retrying dead hosts later in the pipeline.
 
 **`nasa-smb`** — the only crate that can't be built for a non-Windows
 target, because it's a thin, direct wrapper around three Win32 APIs:

@@ -6,9 +6,13 @@ binary — see [Installation](Installation.md) if not.
 
 ## 1. Decide how you're pointing it at targets
 
-`nasa` has exactly two ways to get a host list, and you must pick one —
-`--domain` and `--targets` are mutually exclusive, enforced by `clap` at
-parse time, not just documented convention.
+`nasa` has three ways to get a host list, and at least one is required —
+`--targets` is mutually exclusive with the other two (enforced by `clap`
+at parse time, not just documented convention), but `--domain` and
+`--cidr` are composable: give both in the same invocation and `nasa` runs
+both discovery mechanisms and merges the results (see
+[CLI Reference](CLI-Reference.md#combining---domain-and---cidr) for the
+merge/dedup details and its documented limitation).
 
 **Option A: AD discovery (`--domain`).** `nasa` binds to the domain
 controller over LDAP and queries `(objectClass=computer)` across the
@@ -56,6 +60,24 @@ nasa.exe --targets hosts.txt
 Note `--targets` doesn't require `--domain` at all — if you're scanning a
 plain host list with no AD credentials, you can omit `--domain` entirely
 and `nasa` connects under the current Windows session.
+
+**Combining `--domain` and `--cidr`.** Unlike `--targets`, `--domain` and
+`--cidr` aren't mutually exclusive with each other — pass both to run AD
+discovery and a CIDR sweep in the same invocation, getting "everything AD
+knows about, plus whatever's listening on this subnet that AD doesn't
+know about" without running `nasa` twice and reconciling two report
+directories by hand:
+
+```sh
+nasa.exe --domain corp.local --cidr 10.0.0.0/24
+```
+
+The two host lists are merged by an exact, case-insensitive match on
+hostname/DNS name, with no reverse-DNS step — so a host AD reports as
+`SRV01` and the same physical box showing up as `10.0.0.5` from the sweep
+will **not** be recognized as the same host and will be scanned twice.
+That's a known limitation, not a bug; see
+[CLI Reference](CLI-Reference.md#combining---domain-and---cidr).
 
 ## 2. Run it
 

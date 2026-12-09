@@ -64,11 +64,15 @@ See [wiki/Installation.md](wiki/Installation.md) for the longer version.
 
 ## First run
 
-`nasa` needs exactly one of `--domain` (AD computer discovery over LDAP),
-`--targets` (a flat host list), or `--cidr` (a direct SMB sweep of an IP
-range, independent of AD) to know what to scan. Credentials default to
-the current Windows session; add `--username`/`--password` (with
-`--domain`) for explicit creds.
+`nasa` needs at least one of `--domain` (AD computer discovery over
+LDAP), `--targets` (a flat host list), or `--cidr` (a direct SMB sweep of
+an IP range, independent of AD) to know what to scan. `--domain` and
+`--cidr` are composable — pass both in the same run and `nasa` runs both
+discovery mechanisms and merges the results. `--targets` is a separate
+mode (an operator-supplied list, not a discovery mechanism) and still
+conflicts with the other two. Credentials default to the current Windows
+session; add `--username`/`--password` (with `--domain`) for explicit
+creds.
 
 Scan an entire AD domain under the current session's identity, writing
 every report format to `./report`:
@@ -82,7 +86,7 @@ content scanning entirely — equivalent to PowerHuntShares' share-only
 mode or Snaffler's `-n`:
 
 ```sh
-nasa.exe --targets hosts.txt --domain corp.local --username svc-scan ^
+nasa.exe --targets hosts.txt --username svc-scan ^
     --password "***" --formats html --skip-content
 ```
 
@@ -100,6 +104,19 @@ NAS appliance, a workgroup machine, a Linux/Samba box:
 nasa.exe --cidr 10.0.5.0/24 --skip-content
 ```
 
+Everything AD knows about, plus whatever's actually listening on a given
+subnet that AD doesn't know about, in one run:
+
+```sh
+nasa.exe --domain corp.local --cidr 10.0.0.0/24 --skip-content
+```
+
+`--domain` and `--cidr` results are merged by an exact, case-insensitive
+match on hostname/DNS name — there's no reverse-DNS step, so a host that
+shows up as `SRV01` from AD and as `10.0.0.5` from the sweep **will be
+scanned twice**, once under each label, unless you already know they're
+the same box and only pass one of the two sources for it.
+
 Open `report/report.html` first — it's the dashboard: executive summary,
 the excessive-privilege share table, the findings table by triage level,
 and a per-host breakdown. The CSVs and `report.json` carry the same data
@@ -111,12 +128,12 @@ what to open and in what order: [wiki/Quick-Start.md](wiki/Quick-Start.md).
 ```
 Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 
-      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Mutually exclusive with `--targets`/`--cidr`
+      --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Composable with `--cidr`; mutually exclusive with `--targets`
       --dc <DC>                        Domain controller to bind against; defaults to `--domain` itself
       --username <USERNAME>            Username for explicit credentials (requires `--password` and `--domain`)
       --password <PASSWORD>            Password for explicit credentials (requires `--username`)
-      --targets <TARGETS>              Plain target-list file (one hostname/IP per line), instead of `--domain` AD discovery
-      --cidr <CIDR>                    Sweep every host address in a CIDR range (e.g. `10.0.0.0/24`) for SMB reachability, independent of AD
+      --targets <TARGETS>              Plain target-list file (one hostname/IP per line), instead of `--domain`/`--cidr` discovery
+      --cidr <CIDR>                    Sweep every host address in a CIDR range (e.g. `10.0.0.0/24`) for SMB reachability, independent of AD. Composable with `--domain`
       --allow-large-sweep              Lift the `--cidr` safety cap rejecting ranges larger than a /16 (requires `--cidr`)
       --threads <THREADS>              Hosts scanned concurrently [default: 20]
       --rules <RULES>                  Path to a custom classifier rule TOML file. Defaults to the embedded ruleset

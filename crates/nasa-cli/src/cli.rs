@@ -7,7 +7,7 @@ use anyhow::{bail, Context};
 use clap::{ArgGroup, Parser};
 use nasa_discovery::Credentials;
 use nasa_rules::RuleSet;
-use nasa_scanner::DiscoverySource;
+use nasa_scanner::{ActiveDirectorySource, CidrSweepSource, DiscoveryPlan};
 
 use crate::formats::ReportFormat;
 
@@ -15,10 +15,16 @@ use crate::formats::ReportFormat;
 /// ACL auditing with Snaffler-style file/content triage.
 #[derive(Debug, Parser)]
 #[command(name = "nasa", version, about)]
-#[command(group(ArgGroup::new("target_source").args(["domain", "targets", "cidr"]).required(true)))]
+#[command(group(
+    ArgGroup::new("target_source")
+        .args(["domain", "targets", "cidr"])
+        .required(true)
+        .multiple(true)
+))]
 pub struct Args {
     /// AD domain to query for computer objects (e.g. `corp.local`).
-    /// Mutually exclusive with `--targets`/`--cidr`.
+    /// Composable with `--cidr` (both run in the same invocation and
+    /// their results are merged); mutually exclusive with `--targets`.
     #[arg(long)]
     pub domain: Option<String>,
 
@@ -38,14 +44,22 @@ pub struct Args {
     pub password: Option<String>,
 
     /// Plain target-list file (one hostname/IP per line), as an
-    /// alternative to `--domain` AD discovery.
-    #[arg(long)]
+    /// alternative to `--domain`/`--cidr` discovery. Conflicts with
+    /// both: a target list is an operator-supplied list, not a
+    /// discovery mechanism to combine with the others.
+    #[arg(long, conflicts_with_all = ["domain", "cidr"])]
     pub targets: Option<PathBuf>,
 
     /// Sweep every usable host address in a CIDR range (e.g.
     /// `10.0.0.0/24`) directly, independent of AD discovery. Useful for
     /// non-domain-joined SMB hosts (NAS appliances, workgroup machines,
     /// Linux/Samba servers) that never have an AD computer object.
+    /// Composable with `--domain` (both run in the same invocation and
+    /// their results are merged). Note: combining `--domain` and
+    /// `--cidr` can scan the same physical host twice under two
+    /// different labels (its AD hostname and its bare IP) if the sweep
+    /// happens to cover an AD-known host -- there is no reverse-DNS
+    /// step to recognize the overlap; see the wiki for details.
     #[arg(long)]
     pub cidr: Option<String>,
 
@@ -119,23 +133,30 @@ impl Args {
         }
     }
 
-    /// Resolves how the initial host list is obtained: AD discovery, the
-    /// target-list-file fallback, or a direct CIDR sweep. Clap's
-    /// `target_source` arg group guarantees exactly one of
-    /// `--domain`/`--targets`/`--cidr` was given.
-    pub fn discovery_source(&self) -> DiscoverySource {
-        if let Some(cidr) = &self.cidr {
-            DiscoverySource::CidrSweep {
-                cidr: cidr.clone(),
-                allow_large_sweep: self.allow_large_sweep,
-            }
-        } else if let Some(targets) = &self.targets {
-            DiscoverySource::TargetsFile(targets.clone())
-        } else {
-            DiscoverySource::ActiveDirectory {
-                domain: self.domain.clone().unwrap_or_default(),
+    /// Resolves how the initial host list is obtained. Clap's
+    /// `target_source` arg group guarantees at least one of
+    /// `--domain`/`--targets`/`--cidr` was given, and that `--targets`
+    /// never combines with the other two -- but `--domain` and `--cidr`
+    /// may both be set, in which case both discovery mechanisms run and
+    /// their results are merged (see [`nasa_scanner::run_scan`]).
+    pub fn discovery_plan(&self) -> DiscoveryPlan {
+        if self.targets.is_some() {
+            return DiscoveryPlan {
+                targets_file: self.targets.clone(),
+                ..Default::default()
+            };
+        }
+
+        DiscoveryPlan {
+            active_directory: self.domain.clone().map(|domain| ActiveDirectorySource {
+                domain,
                 dc: self.dc.clone(),
-            }
+            }),
+            targets_file: None,
+            cidr_sweep: self.cidr.clone().map(|cidr| CidrSweepSource {
+                cidr,
+                allow_large_sweep: self.allow_large_sweep,
+            }),
         }
     }
 

@@ -33,7 +33,7 @@ mod host_scan;
 mod orchestrator;
 mod walk;
 
-pub use config::{DiscoverySource, ScanConfig, ScanOutcome};
+pub use config::{ActiveDirectorySource, CidrSweepSource, DiscoveryPlan, ScanConfig, ScanOutcome};
 pub use error::ScannerError;
 pub use orchestrator::run_scan;
 pub use walk::scan_share;

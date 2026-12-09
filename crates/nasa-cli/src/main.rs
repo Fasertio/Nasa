@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
     init_tracing();
 
     let credentials = args.credentials()?;
-    let discovery = args.discovery_source();
+    let discovery = args.discovery_plan();
     let rules = Arc::new(args.load_rules()?);
     let report_formats = args.report_formats()?;
 
