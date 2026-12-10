@@ -1,11 +1,12 @@
 # CLI Reference
 
-Verified against `nasa.exe --help`. If this drifts from what your binary
-actually prints, trust the binary — this file can go stale, `--help`
-can't.
+Verified against `nasa.exe scan --help`. If this drifts from what your
+binary actually prints, trust the binary — this file can go stale,
+`--help` can't. See [Sessions-and-Resume](Sessions-and-Resume.md) for
+`nasa resume` and `nasa sessions`.
 
 ```
-Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
+Usage: nasa.exe scan [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 ```
 
 `--domain`, `--targets` and `--cidr` form a required `ArgGroup` (one or
@@ -97,7 +98,7 @@ computation while the LDAP call has real network latency), then merges
 the two host lists before the SMB-reachability filter runs.
 
 ```sh
-nasa.exe --domain corp.local --cidr 10.0.0.0/24 --skip-content
+nasa.exe scan --domain corp.local --cidr 10.0.0.0/24 --skip-content
 ```
 
 The merge is useful for exactly the case AD-only or CIDR-only coverage
@@ -147,6 +148,13 @@ categories relevant to a given engagement.
 ## `--output-dir <OUTPUT_DIR>` (default: `nasa-report`)
 
 Directory the report files are written into. Created if it doesn't exist.
+
+## `--session-db <SESSION_DB>` (default: `<output-dir>/.nasa-session.sqlite3`)
+
+Path to the session database this scan checkpoints into. Every scan
+creates and writes to one automatically -- there's no flag to turn this
+off. See [Sessions-and-Resume](Sessions-and-Resume.md) for the full
+pause/resume story.
 
 ## `--formats <FORMATS>` (default: `html,csv,json`)
 
@@ -199,3 +207,8 @@ share you want in the report.
 ## `-h, --help` / `-V, --version`
 
 Standard `clap`-generated help and version output.
+
+## `--no-banner`
+
+Suppress the startup ASCII art banner (useful for scripted or piped
+invocations where it would just be log noise).

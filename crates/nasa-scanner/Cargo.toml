@@ -12,6 +12,7 @@ nasa-core = { path = "../nasa-core" }
 nasa-discovery = { path = "../nasa-discovery" }
 nasa-smb = { path = "../nasa-smb" }
 nasa-rules = { path = "../nasa-rules" }
+nasa-session = { path = "../nasa-session" }
 
 [dev-dependencies]
 nasa-report = { path = "../nasa-report" }

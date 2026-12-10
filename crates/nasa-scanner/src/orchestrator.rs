@@ -1,9 +1,17 @@
 //! Full pipeline orchestration: target resolution, reachability
-//! filtering, and bounded-concurrency per-host scanning.
+//! filtering, bounded-concurrency per-host scanning, and `Ctrl+C`-driven
+//! pause/checkpointing into a [`nasa_session::SessionStore`].
+//!
+//! Every scan -- fresh ([`run_scan`]) or resumed ([`resume_scan`]) -- is
+//! backed by a session: as each host finishes (or fails), its results
+//! are checkpointed immediately, so a `Ctrl+C` mid-scan loses no more
+//! than whatever hosts were still in flight at that moment.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use nasa_core::ComputerInfo;
+use nasa_session::{SessionId, SessionStore};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -11,52 +19,164 @@ use crate::config::{DiscoveryPlan, ScanConfig, ScanOutcome};
 use crate::error::ScannerError;
 use crate::host_scan::scan_host;
 
-/// Runs the full nasa pipeline: resolves targets per
-/// `config.discovery`, filters them down to hosts reachable on an SMB
-/// port, then scans up to `config.threads` hosts concurrently
-/// (enumerating shares, retrieving ACLs, walking files, and evaluating
-/// rules on each).
+/// Shared handle to a session store.
 ///
-/// A single host's scan failing (unreachable at the SMB layer having
-/// passed the TCP probe, enumeration error, ...) is logged at `WARN` and
-/// that host is dropped from the result; it does not abort the scan of
-/// the remaining hosts. [`ScanOutcome::computers`] reflects every host
-/// that was *attempted* (i.e. passed the reachability filter), whether
-/// or not its scan ultimately succeeded, so a report can show which
-/// hosts were in scope even if some yielded nothing.
+/// Guarded by a blocking `std::sync::Mutex` rather than a `tokio::sync`
+/// one: every checkpoint is a small, synchronous SQLite write held only
+/// for the duration of that single call, never across an `.await`, so a
+/// standard mutex is simpler than routing each write through
+/// `spawn_blocking` for negligible benefit at this scale (dozens of
+/// hosts, not thousands of writes per second).
+pub type SessionHandle = Arc<Mutex<SessionStore>>;
+
+/// Runs a fresh end-to-end pipeline: resolves targets per
+/// `config.discovery`, filters them down to hosts reachable on an SMB
+/// port, registers them all as `pending` in `session`, then scans up to
+/// `config.threads` hosts concurrently -- checkpointing each one into
+/// `session` as it finishes -- until either every host is done or
+/// `Ctrl+C` is received.
+///
+/// Returns the results checkpointed so far (everything done when this
+/// call returns, whether or not it was interrupted); the caller decides
+/// the session's final status (`paused` vs. `completed`) by checking
+/// whether any host remains undone.
 ///
 /// # Errors
 ///
 /// Returns [`ScannerError::Discovery`] or [`ScannerError::TargetsFile`]
-/// if resolving the initial target list itself fails; per-host failures
-/// after that point are not propagated (see above).
-pub async fn run_scan(config: &ScanConfig) -> Result<ScanOutcome, ScannerError> {
+/// if resolving the initial target list itself fails, or
+/// [`ScannerError::Session`] if a checkpoint write fails. Per-host scan
+/// failures are not propagated here -- they are checkpointed as
+/// `failed` and retried on the next resume.
+pub async fn run_scan(
+    config: &ScanConfig,
+    session: &SessionHandle,
+    session_id: &SessionId,
+) -> Result<ScanOutcome, ScannerError> {
     let computers = resolve_targets(&config.discovery, &config.credentials).await?;
     tracing::info!(count = computers.len(), "resolved discovery targets");
 
     let reachable = nasa_discovery::filter_reachable(computers, config.threads).await;
     tracing::info!(count = reachable.len(), "hosts reachable on an SMB port");
 
+    with_session(session, |store| {
+        store.register_hosts(session_id, &reachable)
+    })?;
+
+    dispatch_hosts(reachable, config, session, session_id).await?;
+    load_outcome(session, session_id)
+}
+
+/// Resumes a previously paused (or interrupted) session: scans only the
+/// hosts [`nasa_session::SessionStore::pending_hosts`] reports as not
+/// yet `done`, re-running the reachability filter on them, then merges
+/// the newly-collected results with whatever was already checkpointed
+/// via [`nasa_session::SessionStore::load_completed_results`].
+///
+/// # Errors
+///
+/// Returns [`ScannerError::Session`] if reading or writing the session
+/// database fails.
+pub async fn resume_scan(
+    config: &ScanConfig,
+    session: &SessionHandle,
+    session_id: &SessionId,
+) -> Result<ScanOutcome, ScannerError> {
+    let pending = with_session(session, |store| store.pending_hosts(session_id))?;
+    tracing::info!(count = pending.len(), "resuming session: pending hosts");
+
+    let reachable = nasa_discovery::filter_reachable(pending, config.threads).await;
+    tracing::info!(count = reachable.len(), "hosts reachable on an SMB port");
+
+    dispatch_hosts(reachable, config, session, session_id).await?;
+    load_outcome(session, session_id)
+}
+
+/// Builds the [`ScanOutcome`] for a scan or resume by reading back
+/// whatever is currently checkpointed in `session` -- the single
+/// source of truth, so a resume's merged report can never drift from
+/// what [`dispatch_hosts`] actually wrote.
+fn load_outcome(
+    session: &SessionHandle,
+    session_id: &SessionId,
+) -> Result<ScanOutcome, ScannerError> {
+    let (shares, findings) =
+        with_session(session, |store| store.load_completed_results(session_id))?;
+    let computers = with_session(session, |store| store.all_hosts(session_id))?;
+    Ok(ScanOutcome {
+        computers,
+        shares,
+        findings,
+    })
+}
+
+/// Locks `session` for the duration of one synchronous call `f`,
+/// translating any [`nasa_session::SessionError`] into a
+/// [`ScannerError`]. The lock is never held across an `.await`.
+fn with_session<T>(
+    session: &SessionHandle,
+    f: impl FnOnce(&SessionStore) -> Result<T, nasa_session::SessionError>,
+) -> Result<T, ScannerError> {
+    let store = session
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&store).map_err(ScannerError::from)
+}
+
+/// Scans `hosts` with bounded concurrency (`config.threads`),
+/// checkpointing each host into `session` as it finishes.
+///
+/// Races a background `Ctrl+C` listener against the dispatch loop: on
+/// the first `Ctrl+C`, a shared flag is set, checked before every new
+/// host is handed a concurrency permit. Hosts already holding a permit
+/// and mid-scan are left to finish and checkpoint normally; hosts not
+/// yet dispatched, or still queued for a permit when the flag flips,
+/// are left `pending` (or `failed`, if a previous attempt already
+/// marked them so) for the next `nasa resume`.
+async fn dispatch_hosts(
+    hosts: Vec<ComputerInfo>,
+    config: &ScanConfig,
+    session: &SessionHandle,
+    session_id: &SessionId,
+) -> Result<(), ScannerError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let watcher_cancel = Arc::clone(&cancel);
+    let watcher = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            tracing::warn!("Ctrl+C received: letting in-flight hosts finish, then pausing");
+            watcher_cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
     let semaphore = Arc::new(Semaphore::new(config.threads.max(1)));
     let mut tasks = JoinSet::new();
 
-    for computer in reachable.clone() {
+    for computer in hosts {
+        if cancel.load(Ordering::SeqCst) {
+            tracing::info!(
+                host = %computer.hostname,
+                "pause requested, not dispatching this host (left pending)"
+            );
+            break;
+        }
+
         let semaphore = Arc::clone(&semaphore);
         let credentials = config.credentials.clone();
         let rules = Arc::clone(&config.rules);
         let max_file_size = config.max_file_size;
         let skip_content = config.skip_content;
         let include_admin_shares = config.include_admin_shares;
+        let cancel_for_task = Arc::clone(&cancel);
 
         tasks.spawn(async move {
-            let host = computer.hostname.clone();
-            // SAFETY-equivalent invariant: the semaphore is never closed,
-            // so `acquire_owned` only fails if that invariant is
-            // violated; in that case it's safer to skip the host than to
-            // panic (mirrors nasa-discovery's reachability filter).
             let Ok(_permit) = semaphore.acquire_owned().await else {
-                return (host, Ok((Vec::new(), Vec::new())));
+                return (computer, None);
             };
+            if cancel_for_task.load(Ordering::SeqCst) {
+                // Cancelled while queued for a permit: leave this host
+                // for the next resume instead of starting it now.
+                return (computer, None);
+            }
             let result = scan_host(
                 &computer,
                 &credentials,
@@ -66,26 +186,31 @@ pub async fn run_scan(config: &ScanConfig) -> Result<ScanOutcome, ScannerError> 
                 include_admin_shares,
             )
             .await;
-            (host, result)
+            (computer, Some(result))
         });
     }
 
-    let mut shares = Vec::new();
-    let mut findings = Vec::new();
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((host, Ok((host_shares, host_findings)))) => {
+            Ok((computer, Some(Ok((shares, findings))))) => {
                 tracing::info!(
-                    host = %host,
-                    shares = host_shares.len(),
-                    findings = host_findings.len(),
-                    "host scan complete"
+                    host = %computer.hostname,
+                    shares = shares.len(),
+                    findings = findings.len(),
+                    "host scan complete, checkpointing"
                 );
-                shares.extend(host_shares);
-                findings.extend(host_findings);
+                with_session(session, |store| {
+                    store.mark_host_done(session_id, &computer, &shares, &findings)
+                })?;
             }
-            Ok((host, Err(error))) => {
-                tracing::warn!(host = %host, %error, "host scan failed, skipping");
+            Ok((computer, Some(Err(error)))) => {
+                tracing::warn!(host = %computer.hostname, %error, "host scan failed, checkpointing as failed");
+                with_session(session, |store| {
+                    store.mark_host_failed(session_id, &computer.hostname, &error.to_string())
+                })?;
+            }
+            Ok((computer, None)) => {
+                tracing::info!(host = %computer.hostname, "left pending (paused before starting)");
             }
             Err(join_error) => {
                 tracing::warn!(error = %join_error, "scan task panicked or was cancelled");
@@ -93,11 +218,8 @@ pub async fn run_scan(config: &ScanConfig) -> Result<ScanOutcome, ScannerError> 
         }
     }
 
-    Ok(ScanOutcome {
-        computers: reachable,
-        shares,
-        findings,
-    })
+    watcher.abort();
+    Ok(())
 }
 
 /// Resolves the initial host list per `plan`.

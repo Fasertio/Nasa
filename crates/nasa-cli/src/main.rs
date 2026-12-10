@@ -4,70 +4,41 @@
 //! Snaffler-style recursive file/content triage into a single Windows
 //! native binary. Wires together discovery, SMB enumeration, the rule
 //! engine, scan orchestration and report generation behind a `clap` v4
-//! derive-based command line interface.
+//! derive-based command line interface, structured as three
+//! subcommands: `scan`, `resume`, and `sessions`.
 
 mod cli;
+mod finish;
 mod formats;
+mod resume;
+mod scan;
+mod sessions;
 
-use anyhow::Context;
 use clap::Parser;
-use nasa_report::ReportModel;
-use nasa_scanner::ScanConfig;
-use std::sync::Arc;
 
-use cli::Args;
+use cli::{Cli, Command};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
-    if !args.no_banner {
-        print_banner();
+    let cli = Cli::parse();
+
+    match cli.command {
+        Command::Scan(args) => {
+            if !args.no_banner {
+                print_banner();
+            }
+            init_tracing();
+            scan::run(args).await
+        }
+        Command::Resume(args) => {
+            if !args.no_banner {
+                print_banner();
+            }
+            init_tracing();
+            resume::run(args).await
+        }
+        Command::Sessions { action } => sessions::run(action),
     }
-    init_tracing();
-
-    let credentials = args.credentials()?;
-    let discovery = args.discovery_plan();
-    let rules = Arc::new(args.load_rules()?);
-    let report_formats = args.report_formats()?;
-
-    let config = ScanConfig {
-        discovery,
-        credentials,
-        threads: args.threads,
-        rules,
-        max_file_size: args.max_file_size,
-        skip_content: args.skip_content,
-        include_admin_shares: args.include_admin_shares,
-    };
-
-    tracing::info!(threads = config.threads, "starting scan");
-    let outcome = nasa_scanner::run_scan(&config)
-        .await
-        .context("scan failed")?;
-
-    tracing::info!(
-        hosts = outcome.computers.len(),
-        shares = outcome.shares.len(),
-        findings = outcome.findings.len(),
-        "scan complete, rendering reports"
-    );
-
-    let model = ReportModel::from_scan(outcome.computers, outcome.shares, outcome.findings);
-    for format in &report_formats {
-        format.write(&model, &args.output_dir)?;
-    }
-
-    let summary = model.summary();
-    println!(
-        "nasa: {} host(s) scanned, {} share(s) discovered ({} excessive), {} finding(s) -- reports written to {}",
-        summary.hosts_scanned,
-        summary.shares_discovered,
-        summary.shares_with_excessive_privileges,
-        summary.findings_by_severity.total(),
-        args.output_dir.display(),
-    );
-
-    Ok(())
 }
 
 /// Initializes `tracing-subscriber`: host-level progress at `INFO`,

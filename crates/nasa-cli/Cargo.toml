@@ -19,3 +19,4 @@ nasa-discovery = { path = "../nasa-discovery" }
 nasa-rules = { path = "../nasa-rules" }
 nasa-report = { path = "../nasa-report" }
 nasa-scanner = { path = "../nasa-scanner" }
+nasa-session = { path = "../nasa-session" }

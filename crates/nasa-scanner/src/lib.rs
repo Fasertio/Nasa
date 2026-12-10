@@ -35,5 +35,5 @@ mod walk;
 
 pub use config::{ActiveDirectorySource, CidrSweepSource, DiscoveryPlan, ScanConfig, ScanOutcome};
 pub use error::ScannerError;
-pub use orchestrator::run_scan;
+pub use orchestrator::{resume_scan, run_scan, SessionHandle};
 pub use walk::scan_share;

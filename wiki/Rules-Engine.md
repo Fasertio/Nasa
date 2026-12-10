@@ -156,7 +156,7 @@ gets there.
 ## Pointing `--rules` at a custom file
 
 ```sh
-nasa.exe --domain corp.local --rules my-rules.toml
+nasa.exe scan --domain corp.local --rules my-rules.toml
 ```
 
 `--rules` fully replaces the embedded default set — it does not merge

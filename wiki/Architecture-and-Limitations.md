@@ -2,7 +2,7 @@
 
 ## Crate map
 
-Seven crates, one Cargo workspace, one binary (`nasa`, from `nasa-cli`).
+Eight crates, one Cargo workspace, one binary (`nasa`, from `nasa-cli`).
 
 **`nasa-core`** — the shared vocabulary every other crate talks in:
 `Target`/`ComputerInfo` (discovery results), `ShareInfo` (an enumerated
@@ -60,13 +60,24 @@ embedded `default-rules.toml` (30 rules), baked into the binary via
 `include_str!` so there's no runtime dependency on a file next to the
 executable. Full schema and worked examples: [Rules-Engine](Rules-Engine.md).
 
+**`nasa-session`** — owns the SQLite schema (via `rusqlite`'s `bundled`
+feature, so no system SQLite dependency) and every session CRUD
+operation: creating a session, checkpointing a host's shares/findings as
+`done`, marking a host `failed`, listing pending hosts, loading
+completed results, and the ruleset-hash check that guards a `nasa
+resume` against a changed rule set. No scan-pipeline logic of its own —
+`nasa-scanner` calls into it. Full story: [Sessions-and-Resume](Sessions-and-Resume.md).
+
 **`nasa-scanner`** — the orchestrator: takes a `ScanConfig`
 (discovery source, credentials, thread count, rule set, size cap,
 skip-content flag, admin-share flag) and runs discovery → SMB share
 enumeration → recursive file walk → rule evaluation, with a `tokio`
 semaphore bounding how many hosts are processed concurrently
-(`--threads`). Returns the raw scan outcome (computers, shares, findings)
-for `nasa-report` to turn into a report.
+(`--threads`), a background `Ctrl+C` listener that stops new hosts from
+being dispatched (letting in-flight ones finish), and per-host
+checkpointing into `nasa-session` as each one completes. Returns the
+scan outcome (computers, shares, findings) for `nasa-report` to turn
+into a report.
 
 **`nasa-report`** — builds one `ReportModel` from a scan's raw results
 (computers, shares, findings) and renders it to `html`, `csv`, and
@@ -75,9 +86,12 @@ out of sync with each other. Full field-by-field breakdown:
 [Report-Format](Report-Format.md).
 
 **`nasa-cli`** (binary: `nasa`) — `clap`-derive argument parsing and
-validation, then wiring: resolve credentials, resolve the discovery
-source, load the rule set, build a `ScanConfig`, run the scan, build the
-report model, write every requested format, print the one-line summary.
+validation, structured as `scan`/`resume`/`sessions` subcommands. `scan`
+resolves credentials/discovery/rules, creates a session, runs the scan,
+builds the report model, writes every requested format, and prints the
+one-line summary (naming the session id, and a `resume` command if
+paused). `resume` validates and continues a paused/interrupted session.
+`sessions list`/`rm` inspect/clean up the session database.
 
 ## Why Windows-only, and what that trades away
 

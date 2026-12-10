@@ -5,7 +5,7 @@
 /// against; any other principal (a specific user, a scoped security group,
 /// `BUILTIN\Administrators`, ...) is represented as [`AcePrincipal::Other`]
 /// and is never treated as excessive by [`is_excessive_privilege`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AcePrincipal {
     /// The `Everyone` well-known SID (`S-1-1-0`).
     Everyone,
@@ -24,7 +24,7 @@ pub enum AcePrincipal {
 /// The effective permissions an [`AceEntry`] grants, collapsed from the
 /// underlying Windows access mask into the three questions a share-ACL
 /// audit cares about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct AcePermissions {
     /// Grants read/list access (e.g. `FILE_GENERIC_READ`).
     pub read: bool,
@@ -50,7 +50,7 @@ impl AcePermissions {
 
 /// A single access control entry on a share or NTFS security descriptor:
 /// which principal, and what it is allowed to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AceEntry {
     /// The principal this entry grants access to.
     pub principal: AcePrincipal,
@@ -59,7 +59,7 @@ pub struct AceEntry {
 }
 
 /// The combined share-level and NTFS-level ACL collected for one share.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ShareAcl {
     /// ACEs from the share's own security descriptor
     /// (`NetShareGetInfo` level 502).

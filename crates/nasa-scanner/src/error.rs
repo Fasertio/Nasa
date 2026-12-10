@@ -86,4 +86,8 @@ pub enum ScannerError {
         /// The join error's description.
         reason: String,
     },
+
+    /// A session database read or write failed.
+    #[error("session database error: {0}")]
+    Session(#[from] nasa_session::SessionError),
 }

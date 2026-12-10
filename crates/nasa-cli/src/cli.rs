@@ -1,27 +1,86 @@
 //! Command-line argument parsing and validation for the `nasa`
 //! binary.
+//!
+//! `nasa` is a subcommand-based CLI: `scan` runs the full discovery +
+//! SMB enumeration + file/content triage pipeline (everything the
+//! pre-1.0 flat-flag `nasa` used to do), `resume` continues a paused or
+//! interrupted scan, and `sessions` inspects/cleans up the session
+//! database `scan` always writes to.
 
 use std::path::PathBuf;
 
 use anyhow::{bail, Context};
-use clap::{ArgGroup, Parser};
+use clap::{ArgGroup, Parser, Subcommand};
 use nasa_discovery::Credentials;
 use nasa_rules::RuleSet;
 use nasa_scanner::{ActiveDirectorySource, CidrSweepSource, DiscoveryPlan};
 
 use crate::formats::ReportFormat;
 
+/// Default report output directory, used both as `scan`'s
+/// `--output-dir` default and to derive the default `--session-db` path
+/// for `resume`/`sessions` when no `--output-dir` context exists for
+/// them.
+pub const DEFAULT_OUTPUT_DIR: &str = "nasa-report";
+
+/// File name the session database defaults to, co-located with the
+/// report output directory.
+const SESSION_DB_FILE_NAME: &str = ".nasa-session.sqlite3";
+
 /// nasa: AD share recon CLI combining PowerHuntShares-style share
 /// ACL auditing with Snaffler-style file/content triage.
 #[derive(Debug, Parser)]
 #[command(name = "nasa", version, about)]
+pub struct Cli {
+    /// The subcommand to run.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// `nasa`'s top-level subcommands.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Run a scan: discover hosts, enumerate shares, triage files, and
+    /// write reports. Always checkpoints into a session database, so
+    /// an interrupted run (`Ctrl+C`) can be continued with `resume`.
+    Scan(ScanArgs),
+    /// Resume a paused or interrupted session, scanning only the hosts
+    /// it hadn't finished yet.
+    Resume(ResumeArgs),
+    /// Inspect or clean up session databases.
+    Sessions {
+        /// Which sessions operation to run.
+        #[command(subcommand)]
+        action: SessionsAction,
+    },
+}
+
+/// `nasa sessions`'s subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SessionsAction {
+    /// List every session recorded in a session database.
+    List(SessionsListArgs),
+    /// Delete a session's rows. Does not touch any report files already
+    /// written to its `--output-dir`.
+    Rm(SessionsRmArgs),
+}
+
+/// Shared `--session-db` resolution: every subcommand that doesn't have
+/// an `--output-dir` of its own to co-locate with falls back to the
+/// same default `scan` would use with its own default `--output-dir`.
+fn resolve_session_db(explicit: Option<PathBuf>) -> PathBuf {
+    explicit.unwrap_or_else(|| PathBuf::from(DEFAULT_OUTPUT_DIR).join(SESSION_DB_FILE_NAME))
+}
+
+/// Arguments for `nasa scan`.
+#[derive(Debug, Parser)]
 #[command(group(
     ArgGroup::new("target_source")
         .args(["domain", "targets", "cidr"])
         .required(true)
         .multiple(true)
 ))]
-pub struct Args {
+pub struct ScanArgs {
     /// AD domain to query for computer objects (e.g. `corp.local`).
     /// Composable with `--cidr` (both run in the same invocation and
     /// their results are merged); mutually exclusive with `--targets`.
@@ -78,7 +137,7 @@ pub struct Args {
     pub rules: Option<PathBuf>,
 
     /// Directory the report files are written into.
-    #[arg(long, default_value = "nasa-report")]
+    #[arg(long, default_value = DEFAULT_OUTPUT_DIR)]
     pub output_dir: PathBuf,
 
     /// Comma-separated list of report formats to emit.
@@ -100,13 +159,21 @@ pub struct Args {
     #[arg(long)]
     pub include_admin_shares: bool,
 
+    /// Path to the session database this scan checkpoints into.
+    /// Defaults to `.nasa-session.sqlite3` inside `--output-dir`. Every
+    /// scan creates and writes to a session -- there is no flag to
+    /// disable it, since resumability is a property of every scan, not
+    /// a special mode.
+    #[arg(long)]
+    pub session_db: Option<PathBuf>,
+
     /// Suppress the startup ASCII art banner (useful for scripted or
     /// piped invocations where it would just be log noise).
     #[arg(long)]
     pub no_banner: bool,
 }
 
-impl Args {
+impl ScanArgs {
     /// Resolves the credentials to connect with: explicit
     /// domain/username/password if `--username`/`--password` were given,
     /// otherwise the current Windows session.
@@ -160,21 +227,31 @@ impl Args {
         }
     }
 
-    /// Loads the classifier rule set: from `--rules` if given, otherwise
-    /// the ruleset embedded in this binary at build time.
+    /// Loads the classifier rule set, alongside the raw text that
+    /// produced it (needed to hash it for the session record): from
+    /// `--rules` if given, otherwise the ruleset embedded in this
+    /// binary at build time.
     ///
     /// # Errors
     /// Returns an error if the rule file (or the embedded default) fails
-    /// to parse or validate.
-    pub fn load_rules(&self) -> anyhow::Result<RuleSet> {
+    /// to read, parse, or validate.
+    pub fn load_rules(&self) -> anyhow::Result<(RuleSet, String)> {
         match &self.rules {
-            Some(path) => RuleSet::load(path)
-                .with_context(|| format!("loading rules from `{}`", path.display())),
-            None => RuleSet::parse(
-                nasa_rules::DEFAULT_RULES_TOML,
-                std::path::Path::new("<embedded default-rules.toml>"),
-            )
-            .context("parsing the embedded default rule set"),
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .with_context(|| format!("reading rule file `{}`", path.display()))?;
+                let rules = RuleSet::load(path)
+                    .with_context(|| format!("loading rules from `{}`", path.display()))?;
+                Ok((rules, text))
+            }
+            None => {
+                let rules = RuleSet::parse(
+                    nasa_rules::DEFAULT_RULES_TOML,
+                    std::path::Path::new("<embedded default-rules.toml>"),
+                )
+                .context("parsing the embedded default rule set")?;
+                Ok((rules, nasa_rules::DEFAULT_RULES_TOML.to_string()))
+            }
         }
     }
 
@@ -184,23 +261,124 @@ impl Args {
     /// Returns an error naming any entry that isn't `html`, `csv`, or
     /// `json`.
     pub fn report_formats(&self) -> anyhow::Result<Vec<ReportFormat>> {
-        self.formats
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .map(|entry| {
-                ReportFormat::parse(entry).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "unknown report format `{entry}` (expected one of: html, csv, json)"
-                    )
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|formats| {
-                if formats.is_empty() {
-                    bail!("--formats must list at least one format");
-                }
-                Ok(formats)
-            })
+        parse_report_formats(&self.formats)
     }
+
+    /// The `--session-db` path to use, defaulting to
+    /// `.nasa-session.sqlite3` inside `--output-dir`.
+    pub fn session_db_path(&self) -> PathBuf {
+        self.session_db
+            .clone()
+            .unwrap_or_else(|| self.output_dir.join(SESSION_DB_FILE_NAME))
+    }
+}
+
+/// Arguments for `nasa resume`.
+#[derive(Debug, Parser)]
+pub struct ResumeArgs {
+    /// Id of the paused/interrupted session to resume.
+    pub session_id: String,
+
+    /// Path to the session database the session lives in. Defaults to
+    /// the same path `nasa scan` would use by default
+    /// (`nasa-report/.nasa-session.sqlite3`) -- pass this explicitly if
+    /// the original scan used a custom `--output-dir` or `--session-db`.
+    #[arg(long)]
+    pub session_db: Option<PathBuf>,
+
+    /// Username for explicit credentials, required if the session being
+    /// resumed used `--username`/`--password` rather than the current
+    /// session's identity (must match the username on record).
+    #[arg(long, requires = "password")]
+    pub username: Option<String>,
+
+    /// Password for explicit credentials (requires `--username`). Never
+    /// stored -- re-supplied fresh at every resume.
+    #[arg(long, requires = "username")]
+    pub password: Option<String>,
+
+    /// Overrides the concurrency recorded by the original scan. Nothing
+    /// else scan-behavior-related can be overridden at resume time:
+    /// differing per-host settings within one session would make the
+    /// final report internally inconsistent (e.g. some hosts classified
+    /// under one ruleset, others under another).
+    #[arg(long)]
+    pub threads: Option<usize>,
+
+    /// Suppress the startup ASCII art banner.
+    #[arg(long)]
+    pub no_banner: bool,
+}
+
+impl ResumeArgs {
+    /// The `--session-db` path to use, defaulting to the same path
+    /// `nasa scan`'s own default would resolve to.
+    pub fn session_db_path(&self) -> PathBuf {
+        resolve_session_db(self.session_db.clone())
+    }
+}
+
+/// Arguments for `nasa sessions list`.
+#[derive(Debug, Parser)]
+pub struct SessionsListArgs {
+    /// Path to the session database to list. Defaults to the same path
+    /// `nasa scan` would use by default.
+    #[arg(long)]
+    pub session_db: Option<PathBuf>,
+}
+
+impl SessionsListArgs {
+    /// The `--session-db` path to use, defaulting to the same path
+    /// `nasa scan`'s own default would resolve to.
+    pub fn session_db_path(&self) -> PathBuf {
+        resolve_session_db(self.session_db.clone())
+    }
+}
+
+/// Arguments for `nasa sessions rm`.
+#[derive(Debug, Parser)]
+pub struct SessionsRmArgs {
+    /// Id of the session to delete.
+    pub session_id: String,
+
+    /// Path to the session database to delete from. Defaults to the
+    /// same path `nasa scan` would use by default.
+    #[arg(long)]
+    pub session_db: Option<PathBuf>,
+}
+
+impl SessionsRmArgs {
+    /// The `--session-db` path to use, defaulting to the same path
+    /// `nasa scan`'s own default would resolve to.
+    pub fn session_db_path(&self) -> PathBuf {
+        resolve_session_db(self.session_db.clone())
+    }
+}
+
+/// Parses a `--formats`-style comma-separated list into the set of
+/// report formats to emit. Shared by `scan` and (indirectly, via the
+/// session record) `resume`.
+///
+/// # Errors
+/// Returns an error naming any entry that isn't `html`, `csv`, or
+/// `json`, or if the list is empty.
+pub fn parse_report_formats(formats: &str) -> anyhow::Result<Vec<ReportFormat>> {
+    formats
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            ReportFormat::parse(entry).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unknown report format `{entry}` (expected one of: html, csv, json)"
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|formats| {
+            if formats.is_empty() {
+                bail!("--formats must list at least one format");
+            }
+            Ok(formats)
+        })
 }

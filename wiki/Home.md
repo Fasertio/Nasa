@@ -14,6 +14,7 @@ Pages in this wiki:
 - [Installation](Installation.md) — build requirements and steps.
 - [Quick Start](Quick-Start.md) — your first real run, step by step.
 - [CLI Reference](CLI-Reference.md) — every flag, its default, and when to use it.
+- [Sessions and Resume](Sessions-and-Resume.md) — pause/resume scans, the session database, `nasa sessions`.
 - [Rules Engine](Rules-Engine.md) — the TOML rule schema and how to write custom rules.
 - [Report Format](Report-Format.md) — what's in the HTML/CSV/JSON output and how to read it.
 - [Architecture and Limitations](Architecture-and-Limitations.md) — the crate map in depth, and the honest gap list.

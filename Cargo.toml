@@ -5,6 +5,7 @@ members = [
     "crates/nasa-discovery",
     "crates/nasa-smb",
     "crates/nasa-rules",
+    "crates/nasa-session",
     "crates/nasa-scanner",
     "crates/nasa-report",
     "crates/nasa-cli",

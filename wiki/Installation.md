@@ -26,9 +26,9 @@ cargo build --release -p nasa-cli
 ```
 
 This builds the whole dependency chain (`nasa-core`, `nasa-discovery`,
-`nasa-smb`, `nasa-rules`, `nasa-scanner`, `nasa-report`) and the `nasa-cli`
-binary crate. If you want every crate's tests built too (not required to
-just get the binary):
+`nasa-smb`, `nasa-rules`, `nasa-session`, `nasa-scanner`, `nasa-report`)
+and the `nasa-cli` binary crate. If you want every crate's tests built
+too (not required to just get the binary):
 
 ```sh
 cargo build --workspace --release

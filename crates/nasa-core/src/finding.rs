@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Severity, ShareAcl};
 
 /// A single SMB share discovered on a host, with its collected ACL data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareInfo {
     /// Hostname the share was enumerated from.
     pub host: String,
@@ -18,7 +20,7 @@ pub struct ShareInfo {
 
 /// A single triage result produced by the rule engine against a share,
 /// file, or file's content.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     /// Hostname the finding was produced on.
     pub host: String,

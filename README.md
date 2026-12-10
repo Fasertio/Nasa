@@ -30,7 +30,7 @@ whatever happens next.
 
 ## Architecture
 
-Seven crates in one Cargo workspace, one binary (`nasa`):
+Eight crates in one Cargo workspace, one binary (`nasa`):
 
 | Crate | Responsibility |
 |---|---|
@@ -38,9 +38,10 @@ Seven crates in one Cargo workspace, one binary (`nasa`):
 | `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback and the `--cidr` direct-sweep source. |
 | `nasa-smb` | Native Win32 share enumeration and ACL collection — `NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW` — via the `windows` crate. The reason this tool doesn't run on Linux. |
 | `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Rules-Engine.md](wiki/Rules-Engine.md). |
-| `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore. |
+| `nasa-session` | SQLite-backed (`rusqlite`, bundled) scan session storage: schema, CRUD, and the ruleset-hash check that guards a resume against a changed rule set. See [wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md). |
+| `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore, `Ctrl+C`-driven pause, and per-host checkpointing into `nasa-session`. |
 | `nasa-report` | Builds one `ReportModel` from scan results and renders it to HTML, CSV, and JSON so the three formats can't drift apart. |
-| `nasa-cli` (bin: `nasa`) | `clap`-derive command-line entry point wiring all of the above together. |
+| `nasa-cli` (bin: `nasa`) | `clap`-derive command-line entry point, structured as `scan`/`resume`/`sessions` subcommands, wiring all of the above together. |
 
 The Win32-native `nasa-smb` crate is the architectural decision worth
 calling out: it means no cross-platform build, but also no dependency on
@@ -64,7 +65,15 @@ See [wiki/Installation.md](wiki/Installation.md) for the longer version.
 
 ## First run
 
-`nasa` needs at least one of `--domain` (AD computer discovery over
+`nasa` is a subcommand CLI: `nasa scan` runs a scan, `nasa resume`
+continues a paused or interrupted one, `nasa sessions` inspects/cleans up
+the session database every scan automatically writes to. See
+[wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md) for the full
+pause/resume story — the short version is: every `nasa scan` run is
+resumable, no flag required; `Ctrl+C` pauses cleanly and names the
+`nasa resume <id>` command to continue.
+
+`nasa scan` needs at least one of `--domain` (AD computer discovery over
 LDAP), `--targets` (a flat host list), or `--cidr` (a direct SMB sweep of
 an IP range, independent of AD) to know what to scan. `--domain` and
 `--cidr` are composable — pass both in the same run and `nasa` runs both
@@ -78,7 +87,7 @@ Scan an entire AD domain under the current session's identity, writing
 every report format to `./report`:
 
 ```sh
-nasa.exe --domain corp.local --output-dir report
+nasa.exe scan --domain corp.local --output-dir report
 ```
 
 Scan a fixed host list with explicit credentials, HTML only, skipping
@@ -86,7 +95,7 @@ content scanning entirely — equivalent to PowerHuntShares' share-only
 mode or Snaffler's `-n`:
 
 ```sh
-nasa.exe --targets hosts.txt --username svc-scan ^
+nasa.exe scan --targets hosts.txt --username svc-scan ^
     --password "***" --formats html --skip-content
 ```
 
@@ -94,21 +103,21 @@ Full AD discovery against a specific DC, a custom rule set, and 50
 concurrent hosts instead of the default 20:
 
 ```sh
-nasa.exe --domain corp.local --dc dc01.corp.local --rules my-rules.toml --threads 50
+nasa.exe scan --domain corp.local --dc dc01.corp.local --rules my-rules.toml --threads 50
 ```
 
 Sweep a subnet directly for SMB hosts that will never show up in AD — a
 NAS appliance, a workgroup machine, a Linux/Samba box:
 
 ```sh
-nasa.exe --cidr 10.0.5.0/24 --skip-content
+nasa.exe scan --cidr 10.0.5.0/24 --skip-content
 ```
 
 Everything AD knows about, plus whatever's actually listening on a given
 subnet that AD doesn't know about, in one run:
 
 ```sh
-nasa.exe --domain corp.local --cidr 10.0.0.0/24 --skip-content
+nasa.exe scan --domain corp.local --cidr 10.0.0.0/24 --skip-content
 ```
 
 `--domain` and `--cidr` results are merged by an exact, case-insensitive
@@ -116,6 +125,14 @@ match on hostname/DNS name — there's no reverse-DNS step, so a host that
 shows up as `SRV01` from AD and as `10.0.0.5` from the sweep **will be
 scanned twice**, once under each label, unless you already know they're
 the same box and only pass one of the two sources for it.
+
+If a scan is interrupted (`Ctrl+C`, or the process dies), pick it back up
+without re-scanning what already finished:
+
+```sh
+nasa.exe sessions list
+nasa.exe resume 7c1e4b7a-...-f2a9
+```
 
 Open `report/report.html` first — it's the dashboard: executive summary,
 the excessive-privilege share table, the findings table by triage level,
@@ -126,7 +143,15 @@ what to open and in what order: [wiki/Quick-Start.md](wiki/Quick-Start.md).
 ## Flags
 
 ```
-Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
+Usage: nasa.exe <COMMAND>
+
+Commands:
+  scan      Run a scan: discover hosts, enumerate shares, triage files, and write reports
+  resume    Resume a paused or interrupted session
+  sessions  Inspect or clean up session databases
+  help      Print this message or the help of the given subcommand(s)
+
+Usage: nasa.exe scan [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
 
       --domain <DOMAIN>                AD domain to query for computer objects (e.g. `corp.local`). Composable with `--cidr`; mutually exclusive with `--targets`
       --dc <DC>                        Domain controller to bind against; defaults to `--domain` itself
@@ -142,12 +167,29 @@ Usage: nasa.exe [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>
       --max-file-size <MAX_FILE_SIZE>  Files larger than this (bytes) are classified by name/extension/path only, never read [default: 10485760]
       --skip-content                   Skip content scanning entirely (share/filename recon only)
       --include-admin-shares           Include ADMIN$, IPC$, C$, ... in enumeration
+      --session-db <SESSION_DB>        Path to the session database this scan checkpoints into [default: <output-dir>/.nasa-session.sqlite3]
+      --no-banner                      Suppress the startup ASCII art banner
   -h, --help                           Print help
   -V, --version                        Print version
+
+Usage: nasa.exe resume [OPTIONS] <SESSION_ID>
+
+      --session-db <SESSION_DB>  Path to the session database [default: nasa-report/.nasa-session.sqlite3]
+      --username <USERNAME>      Required if the session used explicit credentials
+      --password <PASSWORD>      Required if the session used explicit credentials
+      --threads <THREADS>        Overrides the concurrency recorded by the original scan
+
+Usage: nasa.exe sessions <COMMAND>
+
+Commands:
+  list  List every session recorded in a session database
+  rm    Delete a session's rows (does not touch report files already written)
 ```
 
 Every flag, with its default and a "when would I actually use this"
-example, is in [wiki/CLI-Reference.md](wiki/CLI-Reference.md).
+example, is in [wiki/CLI-Reference.md](wiki/CLI-Reference.md). The full
+pause/resume/sessions story is in
+[wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md).
 
 ## Known limitations
 
@@ -165,6 +207,13 @@ LDAPS/TLS support, so an explicit-credential bind goes out as a plaintext
 LDAP simple bind unless the transport is encrypted some other way. There
 is no DNS SRV-based DC auto-discovery — on a multi-DC domain, pass `--dc`
 explicitly or you'll bind against whatever `--domain` resolves to first.
+
+The session database is itself sensitive recon data at rest — once a
+scan runs, it holds hostnames, share names, and finding
+snippets/descriptions, unencrypted, same trust level as the report files
+in `--output-dir`. It never stores a password, in any form: resuming an
+explicit-credentials session always asks for `--username`/`--password`
+again. See [wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md).
 
 Full list, with the reasoning behind each gap, in
 [wiki/Architecture-and-Limitations.md](wiki/Architecture-and-Limitations.md).

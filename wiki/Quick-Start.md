@@ -21,7 +21,7 @@ name. This is the mode you want when you have domain visibility and want
 broad coverage without maintaining a host list by hand.
 
 ```sh
-nasa.exe --domain corp.local
+nasa.exe scan --domain corp.local
 ```
 
 By default this binds anonymously (see
@@ -31,7 +31,7 @@ credentials for a service account with read access to AD, pass them
 explicitly:
 
 ```sh
-nasa.exe --domain corp.local --username svc-scan --password "correct horse"
+nasa.exe scan --domain corp.local --username svc-scan --password «redacted-secret»
 ```
 
 On a domain with more than one DC, LDAP has no automatic way here to pick
@@ -39,7 +39,7 @@ the "right" one — `nasa` just binds to whatever `--domain` resolves to.
 If that's not the DC you want, name it:
 
 ```sh
-nasa.exe --domain corp.local --dc dc02.corp.local
+nasa.exe scan --domain corp.local --dc dc02.corp.local
 ```
 
 **Option B: a fixed host list (`--targets`).** Useful when you already
@@ -54,7 +54,7 @@ fileserver-legacy
 ```
 
 ```sh
-nasa.exe --targets hosts.txt
+nasa.exe scan --targets hosts.txt
 ```
 
 Note `--targets` doesn't require `--domain` at all — if you're scanning a
@@ -69,7 +69,7 @@ know about" without running `nasa` twice and reconciling two report
 directories by hand:
 
 ```sh
-nasa.exe --domain corp.local --cidr 10.0.0.0/24
+nasa.exe scan --domain corp.local --cidr 10.0.0.0/24
 ```
 
 The two host lists are merged by an exact, case-insensitive match on
@@ -84,7 +84,7 @@ That's a known limitation, not a bug; see
 A full domain discovery run with every default:
 
 ```sh
-nasa.exe --domain corp.local --output-dir report
+nasa.exe scan --domain corp.local --output-dir report
 ```
 
 `nasa` discovers computers, filters to ones reachable on TCP 445/139,
@@ -128,18 +128,28 @@ Skip content scanning entirely (share/filename recon only — fast, no file
 reads, useful for a first pass or a very large environment):
 
 ```sh
-nasa.exe --domain corp.local --skip-content
+nasa.exe scan --domain corp.local --skip-content
 ```
 
 Point at a custom rule set instead of the embedded default (see
 [Rules Engine](Rules-Engine.md) for the schema):
 
 ```sh
-nasa.exe --domain corp.local --rules my-rules.toml
+nasa.exe scan --domain corp.local --rules my-rules.toml
 ```
 
 Tune concurrency and the content-read size cap:
 
 ```sh
-nasa.exe --domain corp.local --threads 50 --max-file-size 2097152
+nasa.exe scan --domain corp.local --threads 50 --max-file-size 2097152
+```
+
+## 5. If it gets interrupted
+
+Every scan is automatically resumable -- `Ctrl+C` pauses cleanly rather
+than losing progress:
+
+```sh
+nasa.exe sessions list
+nasa.exe resume 7c1e4b7a-...-f2a9
 ```

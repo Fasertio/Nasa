@@ -1,7 +1,9 @@
 use std::net::IpAddr;
 
+use serde::{Deserialize, Serialize};
+
 /// A single AD-discovered computer, before share enumeration has run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerInfo {
     /// NetBIOS or short hostname (e.g. `FILESRV01`).
     pub hostname: String,
