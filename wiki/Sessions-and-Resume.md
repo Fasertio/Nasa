@@ -30,11 +30,22 @@ walk; that's a deliberate scope boundary, not an oversight.
 ```sh
 nasa.exe sessions list
 nasa.exe resume <SESSION_ID>
+nasa.exe resume latest
 ```
+
+`<SESSION_ID>` is either a session's UUID, or the literal string `latest`
+to resume the most recently updated `running`/`paused` session in
+`--session-db` directly -- no need to run `sessions list` first to find
+the id to copy. Only `running`/`paused` sessions are considered;
+`completed` sessions are never picked by `latest`. If none qualify,
+`nasa` errors naming the `--session-db` path checked rather than
+falling through to a parse error. A malformed id that isn't the literal
+`latest` still gets the original "not a valid session id" error.
 
 `nasa resume`:
 
-1. Loads the session record; errors clearly if the id doesn't exist.
+1. Resolves `<SESSION_ID>` (or `latest`) to a session id and loads its
+   record; errors clearly if the id doesn't exist.
 2. Recomputes the hash of whatever ruleset would be loaded now (the
    embedded default, or the `--rules` file the session recorded) and
    compares it to the hash stored when the session was created. A
@@ -77,6 +88,25 @@ subcommands, which have no `--output-dir` of their own to co-locate
 with, it defaults to the same path `scan`'s own default would resolve
 to (`nasa-report/.nasa-session.sqlite3`) -- pass it explicitly if the
 original scan used a custom `--output-dir` or `--session-db`.
+
+## `nasa resume latest` in practice
+
+Resuming the single paused session is the common case, so `latest`
+exists specifically to skip the `sessions list` round trip:
+
+```
+$ nasa.exe resume latest --session-db nasa-report\.nasa-session.sqlite3
+nasa: paused -- 1 host(s) scanned so far, 0 share(s) discovered (0 excessive), 0 finding(s) -- partial reports written to nasa-report
+nasa: session 11111111-1111-4111-8111-111111111111 paused, resume it with:
+    nasa.exe resume 11111111-1111-4111-8111-111111111111
+```
+
+Against a database with nothing to resume:
+
+```
+$ nasa.exe resume latest --session-db nasa-report\.nasa-session.sqlite3
+Error: no paused or running session to resume in `nasa-report\.nasa-session.sqlite3`
+```
 
 ## Security
 

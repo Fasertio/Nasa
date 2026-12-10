@@ -467,6 +467,26 @@ impl SessionStore {
         Ok(counts)
     }
 
+    /// Returns the id of the most recently updated session whose status
+    /// is `running` or `paused` (`completed` sessions are ignored),
+    /// breaking ties on `id` for determinism. Returns `None` if no
+    /// session qualifies, so `nasa resume latest` can report a clear
+    /// "nothing to resume" error instead of a confusing parse failure.
+    pub fn latest_resumable(&self) -> Result<Option<SessionId>, SessionError> {
+        self.conn
+            .query_row(
+                "SELECT id FROM sessions
+                 WHERE status IN ('running', 'paused')
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map(|maybe_id| maybe_id.map(SessionId::from_known_valid))
+            .map_err(SessionError::from)
+    }
+
     /// Loads a session's full record, for `nasa resume` to validate and
     /// act on.
     pub fn get_session(
@@ -836,6 +856,73 @@ mod tests {
         let current_hash = crate::hash_rules_text("a different ruleset entirely");
         let error = crate::verify_rules_hash(&current_hash, &record.rules_hash).unwrap_err();
         assert!(matches!(error, SessionError::RulesHashMismatch { .. }));
+    }
+
+    /// Backdates/forward-dates `session_id`'s `updated_at`, bypassing
+    /// [`SessionStore::touch`], so ordering tests don't depend on the
+    /// wall clock's 1-second resolution.
+    fn set_updated_at(store: &SessionStore, session_id: &SessionId, updated_at: i64) {
+        store
+            .conn
+            .execute(
+                "UPDATE sessions SET updated_at = ?2 WHERE id = ?1",
+                params![session_id.as_str(), updated_at],
+            )
+            .expect("setting updated_at for the test");
+    }
+
+    #[test]
+    fn latest_resumable_picks_the_most_recently_updated_running_or_paused_session() {
+        let (store, _dir) = new_store();
+
+        // Oldest: completed, must be ignored regardless of updated_at,
+        // so give it the largest timestamp to prove status filtering
+        // wins over recency.
+        let completed = store
+            .create_session(&params_fixture())
+            .expect("create_session");
+        store
+            .set_status(&completed, SessionStatus::Completed)
+            .expect("set_status");
+        set_updated_at(&store, &completed, 300);
+
+        let running = store
+            .create_session(&params_fixture())
+            .expect("create_session");
+        store
+            .set_status(&running, SessionStatus::Running)
+            .expect("set_status");
+        set_updated_at(&store, &running, 100);
+
+        let paused = store
+            .create_session(&params_fixture())
+            .expect("create_session");
+        store
+            .set_status(&paused, SessionStatus::Paused)
+            .expect("set_status");
+        set_updated_at(&store, &paused, 200);
+
+        let latest = store
+            .latest_resumable()
+            .expect("latest_resumable")
+            .expect("a paused/running session exists");
+        assert_eq!(latest, paused);
+    }
+
+    #[test]
+    fn latest_resumable_is_none_when_nothing_qualifies() {
+        let (store, _dir) = new_store();
+        let id = store
+            .create_session(&params_fixture())
+            .expect("create_session");
+        store
+            .set_status(&id, SessionStatus::Completed)
+            .expect("set_status");
+
+        assert!(store
+            .latest_resumable()
+            .expect("latest_resumable")
+            .is_none());
     }
 
     #[test]

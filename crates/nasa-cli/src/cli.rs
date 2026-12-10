@@ -276,7 +276,9 @@ impl ScanArgs {
 /// Arguments for `nasa resume`.
 #[derive(Debug, Parser)]
 pub struct ResumeArgs {
-    /// Id of the paused/interrupted session to resume.
+    /// Id of the paused/interrupted session to resume, or the literal
+    /// `latest` to resume the most recently updated `running`/`paused`
+    /// session in `--session-db` without looking its id up first.
     pub session_id: String,
 
     /// Path to the session database the session lives in. Defaults to

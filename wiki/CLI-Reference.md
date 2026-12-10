@@ -3,7 +3,7 @@
 Verified against `nasa.exe scan --help`. If this drifts from what your
 binary actually prints, trust the binary — this file can go stale,
 `--help` can't. See [Sessions-and-Resume](Sessions-and-Resume.md) for
-`nasa resume` and `nasa sessions`.
+`nasa resume` (including `nasa resume latest`) and `nasa sessions`.
 
 ```
 Usage: nasa.exe scan [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CIDR>>

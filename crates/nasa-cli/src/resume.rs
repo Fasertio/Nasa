@@ -15,12 +15,21 @@ use crate::cli::{parse_report_formats, ResumeArgs};
 /// hosts not yet `done`, merges with what was already checkpointed, and
 /// writes the report.
 pub async fn run(args: ResumeArgs) -> anyhow::Result<()> {
-    let session_id = SessionId::from_str(&args.session_id)
-        .with_context(|| format!("`{}` is not a valid session id", args.session_id))?;
-
     let session_db_path = args.session_db_path();
     let store = SessionStore::open(&session_db_path)
         .with_context(|| format!("opening session database `{}`", session_db_path.display()))?;
+
+    let session_id = if args.session_id == "latest" {
+        store.latest_resumable()?.with_context(|| {
+            format!(
+                "no paused or running session to resume in `{}`",
+                session_db_path.display()
+            )
+        })?
+    } else {
+        SessionId::from_str(&args.session_id)
+            .with_context(|| format!("`{}` is not a valid session id", args.session_id))?
+    };
 
     let record = store.get_session(&session_id)?.with_context(|| {
         format!(
