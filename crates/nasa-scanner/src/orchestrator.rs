@@ -150,6 +150,8 @@ async fn dispatch_hosts(
 
     let semaphore = Arc::new(Semaphore::new(config.threads.max(1)));
     let mut tasks = JoinSet::new();
+    let total_hosts = hosts.len();
+    let mut hosts_done: usize = 0;
 
     for computer in hosts {
         if cancel.load(Ordering::SeqCst) {
@@ -193,6 +195,7 @@ async fn dispatch_hosts(
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok((computer, Some(Ok((shares, findings))))) => {
+                hosts_done += 1;
                 tracing::info!(
                     host = %computer.hostname,
                     shares = shares.len(),
@@ -202,12 +205,15 @@ async fn dispatch_hosts(
                 with_session(session, |store| {
                     store.mark_host_done(session_id, &computer, &shares, &findings)
                 })?;
+                tracing::info!(done = hosts_done, total = total_hosts, "progress");
             }
             Ok((computer, Some(Err(error)))) => {
+                hosts_done += 1;
                 tracing::warn!(host = %computer.hostname, %error, "host scan failed, checkpointing as failed");
                 with_session(session, |store| {
                     store.mark_host_failed(session_id, &computer.hostname, &error.to_string())
                 })?;
+                tracing::info!(done = hosts_done, total = total_hosts, "progress");
             }
             Ok((computer, None)) => {
                 tracing::info!(host = %computer.hostname, "left pending (paused before starting)");

@@ -769,7 +769,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "nasa-core",
  "nasa-discovery",
  "nasa-report",
  "nasa-rules",
@@ -844,7 +843,6 @@ version = "0.1.0"
 dependencies = [
  "nasa-core",
  "rusqlite",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",

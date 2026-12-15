@@ -171,6 +171,15 @@ fn render_summary_section(model: &ReportModel) -> String {
     <span class="sh-badge sh-badge-yellow">Yellow {yellow}</span>
     <span class="sh-badge sh-badge-green">Green {green}</span>
   </div>
+  <details class="sh-legend">
+    <summary>What do the triage colors mean?</summary>
+    <ul>
+      <li><strong>Black</strong> findings are the ones you act on immediately and report up &mdash; they represent a credential or secret that, if real, is an immediate path to further compromise (a private key, an NTDS.DIT dump, a password-manager vault file). Pull the actual file and confirm by hand; nasa tells you where to look, it doesn't validate the secret for you.</li>
+      <li><strong>Red</strong> findings need a human to read them &mdash; they're often real but sometimes a false positive (a <code>password=</code> pattern in a comment, a test fixture, a certificate that legitimately shouldn't have a private key bundled but sometimes does for internal tooling reasons).</li>
+      <li><strong>Yellow</strong> findings are worth a pass once you've cleared the Black/Red queue &mdash; they tend to be high-volume and low-hit-rate (every <code>.bak</code> file on a file server, for instance), so triage them in bulk rather than one at a time.</li>
+      <li><strong>Green</strong> findings generally aren't emitted at all in the default rule set &mdash; they only show up if a custom rule set chose to flag something at that level.</li>
+    </ul>
+  </details>
 </section>
 "#,
         hosts = summary.hosts_scanned,
@@ -885,6 +894,10 @@ body {
 .sh-badge-red { background: #ff5c6c; }
 .sh-badge-yellow { background: #ffcc4d; }
 .sh-badge-green { background: #4ddba0; }
+.sh-legend { margin-top: 0.75rem; color: var(--sh-text-dim); font-size: 0.85rem; }
+.sh-legend summary { cursor: pointer; color: var(--sh-accent); }
+.sh-legend ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+.sh-legend li { margin-bottom: 0.3rem; }
 .sh-table-wrap { overflow-x: auto; border: 1px solid var(--sh-border); border-radius: 8px; }
 .sh-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; background: var(--sh-panel); }
 .sh-table th, .sh-table td {

@@ -7,13 +7,29 @@ use std::sync::Arc;
 use nasa_core::{ComputerInfo, Finding, ShareInfo};
 use nasa_discovery::Credentials;
 use nasa_rules::RuleSet;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 use crate::error::ScannerError;
 use crate::walk::scan_share;
 
+/// Caps how many of one host's shares are walked concurrently.
+///
+/// Each share's walk is already isolated on its own `spawn_blocking`
+/// thread and shares no mutable state with its siblings, so this exists
+/// only to avoid unbounded fan-out on a host with an unusually large
+/// number of shares. `--threads` already governs host-level
+/// concurrency; this intentionally has no CLI flag of its own.
+const MAX_CONCURRENT_SHARES_PER_HOST: usize = 8;
+
 /// Scans one host end-to-end: enumerates its shares, retrieves each
 /// share's ACL, and walks each share's files, returning every
 /// [`ShareInfo`] (with its ACL populated) and every [`Finding`] produced.
+///
+/// Shares are scanned concurrently (bounded by
+/// [`MAX_CONCURRENT_SHARES_PER_HOST`]), not sequentially: each share's
+/// walk is independent, so a host with several large shares pays the
+/// max of their walk times rather than the sum.
 ///
 /// # Errors
 ///
@@ -44,39 +60,82 @@ pub(crate) async fn scan_host(
             source,
         })?;
 
-    let mut shares = Vec::with_capacity(raw_shares.len());
-    let mut findings = Vec::new();
+    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SHARES_PER_HOST));
+    let mut tasks = JoinSet::new();
 
     for share in raw_shares {
-        tracing::info!(host = %address, share = %share.name, "scanning share");
+        let semaphore = Arc::clone(&semaphore);
+        let address = address.clone();
+        let rules = Arc::clone(&rules);
 
-        let acl = match nasa_smb::get_share_acl(&address, &share.name).await {
-            Ok(acl) => acl,
-            Err(error) => {
-                tracing::warn!(host = %address, share = %share.name, %error, "failed to read share ACL, skipping share");
-                continue;
+        tasks.spawn(async move {
+            let _permit = semaphore.acquire_owned().await;
+            scan_one_share(&address, share, rules, max_file_size, skip_content).await
+        });
+    }
+
+    let mut shares = Vec::new();
+    let mut findings = Vec::new();
+
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(Some((share, share_findings))) => {
+                shares.push(share);
+                findings.extend(share_findings);
             }
-        };
-
-        let share_root = PathBuf::from(format!(r"\\{address}\{}", share.name));
-        match scan_share(
-            &address,
-            &share.name,
-            &share_root,
-            Arc::clone(&rules),
-            max_file_size,
-            skip_content,
-        )
-        .await
-        {
-            Ok(share_findings) => findings.extend(share_findings),
-            Err(error) => {
-                tracing::warn!(host = %address, share = %share.name, %error, "failed to walk share, keeping its ACL only");
+            Ok(None) => {
+                // ACL read failed; already logged in `scan_one_share`,
+                // and (matching the previous sequential behavior) the
+                // share is dropped from the output entirely.
+            }
+            Err(join_error) => {
+                tracing::warn!(host = %address, error = %join_error, "share scan task panicked or was cancelled");
             }
         }
-
-        shares.push(ShareInfo { acl, ..share });
     }
 
     Ok((shares, findings))
+}
+
+/// Scans one share: retrieves its ACL, then walks its files.
+///
+/// Returns `None` if the ACL read fails (the share is skipped
+/// entirely, matching the previous sequential loop's behavior); a walk
+/// failure keeps the share with its ACL but no findings.
+async fn scan_one_share(
+    address: &str,
+    share: ShareInfo,
+    rules: Arc<RuleSet>,
+    max_file_size: u64,
+    skip_content: bool,
+) -> Option<(ShareInfo, Vec<Finding>)> {
+    tracing::info!(host = %address, share = %share.name, "scanning share");
+
+    let acl = match nasa_smb::get_share_acl(address, &share.name).await {
+        Ok(acl) => acl,
+        Err(error) => {
+            tracing::warn!(host = %address, share = %share.name, %error, "failed to read share ACL, skipping share");
+            return None;
+        }
+    };
+
+    let share_root = PathBuf::from(format!(r"\\{address}\{}", share.name));
+    let findings = match scan_share(
+        address,
+        &share.name,
+        &share_root,
+        rules,
+        max_file_size,
+        skip_content,
+    )
+    .await
+    {
+        Ok(share_findings) => share_findings,
+        Err(error) => {
+            tracing::warn!(host = %address, share = %share.name, %error, "failed to walk share, keeping its ACL only");
+            Vec::new()
+        }
+    };
+
+    Some((ShareInfo { acl, ..share }, findings))
 }
