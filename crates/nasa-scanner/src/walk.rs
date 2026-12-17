@@ -35,10 +35,13 @@ use crate::error::ScannerError;
 ///
 /// # Errors
 ///
-/// Returns [`ScannerError::Walk`] if a directory under `share_root`
-/// cannot be read while walking (never attempted when `skip_content` is
-/// set), or [`ScannerError::TaskJoin`] if the blocking walk task was
-/// cancelled or panicked.
+/// Returns [`ScannerError::Walk`] if `share_root` itself cannot be read
+/// (never attempted when `skip_content` is set), or
+/// [`ScannerError::TaskJoin`] if the blocking walk task was cancelled or
+/// panicked. An unreadable *descendant* directory encountered mid-walk
+/// (e.g. a SYSTEM-only `$Recycle.Bin\S-1-5-18`) is not an error: it is
+/// logged at `WARN` and that subtree is skipped, while findings from
+/// sibling directories are still returned.
 pub async fn scan_share(
     host: &str,
     share: &str,
@@ -95,7 +98,7 @@ fn scan_share_blocking(
         rules,
         max_file_size,
     };
-    walk_dir(&ctx, share_root, &mut findings)?;
+    walk_dir(&ctx, share_root, &mut findings, true)?;
     Ok(findings)
 }
 
@@ -115,19 +118,40 @@ struct WalkContext<'a> {
 /// Recursively walks `dir` (a subdirectory of `ctx.share_root`, or
 /// `ctx.share_root` itself), evaluating `FileEnumeration`-scope rules
 /// against every file it finds.
+///
+/// `is_root` distinguishes `ctx.share_root` itself from a descendant
+/// directory reached by recursion: a `fs::read_dir` failure on the
+/// share root is a genuine "can't scan this share at all" condition and
+/// is returned as [`ScannerError::Walk`], but the same failure on a
+/// subdirectory encountered mid-walk (e.g. a SYSTEM-only
+/// `$Recycle.Bin\S-1-5-18`, which exists on effectively every real
+/// Windows drive-root share) just means that one subtree is skipped --
+/// it is logged at `WARN` and the walk continues with the findings
+/// already collected from sibling directories, rather than discarding
+/// them all.
 fn walk_dir(
     ctx: &WalkContext<'_>,
     dir: &Path,
     findings: &mut Vec<Finding>,
+    is_root: bool,
 ) -> Result<(), ScannerError> {
     let host = ctx.host;
     let share = ctx.share;
-    let entries = fs::read_dir(dir).map_err(|source| ScannerError::Walk {
-        host: host.to_string(),
-        share: share.to_string(),
-        path: dir.display().to_string(),
-        source,
-    })?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(source) => {
+            if is_root {
+                return Err(ScannerError::Walk {
+                    host: host.to_string(),
+                    share: share.to_string(),
+                    path: dir.display().to_string(),
+                    source,
+                });
+            }
+            tracing::warn!(%host, %share, path = %dir.display(), error = %source, "skipping unreadable subdirectory");
+            return Ok(());
+        }
+    };
 
     for entry in entries {
         let entry = match entry {
@@ -148,7 +172,7 @@ fn walk_dir(
         };
 
         if file_type.is_dir() {
-            walk_dir(ctx, &path, findings)?;
+            walk_dir(ctx, &path, findings, false)?;
             continue;
         }
         if !file_type.is_file() {
@@ -364,5 +388,96 @@ mod tests {
             .await
             .expect_err("a missing share root must surface as a walk error");
         assert!(matches!(err, ScannerError::Walk { .. }));
+    }
+
+    /// Denies list/read access to `dir` for the current user, the same
+    /// way a SYSTEM-only subdirectory (e.g. `$Recycle.Bin\S-1-5-18`) is
+    /// denied to an unprivileged scanning account on a real share.
+    /// Returns a guard that restores access on drop so the fixture can
+    /// still be cleaned up.
+    #[cfg(windows)]
+    fn deny_access(dir: &Path) -> impl Drop {
+        struct RestoreAccess {
+            dir: PathBuf,
+            user: String,
+        }
+        impl Drop for RestoreAccess {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new("icacls")
+                    .arg(&self.dir)
+                    .arg("/remove:d")
+                    .arg(&self.user)
+                    .output();
+            }
+        }
+
+        let user = std::env::var("USERNAME").expect("USERNAME must be set on Windows");
+        let status = std::process::Command::new("icacls")
+            .arg(dir)
+            .arg("/deny")
+            .arg(format!("{user}:(OI)(CI)RX"))
+            .status()
+            .expect("icacls must be available on Windows to deny access");
+        assert!(status.success(), "icacls /deny must succeed");
+
+        RestoreAccess {
+            dir: dir.to_path_buf(),
+            user,
+        }
+    }
+
+    #[cfg(unix)]
+    fn deny_access(dir: &Path) -> impl Drop {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreAccess {
+            dir: PathBuf,
+        }
+        impl Drop for RestoreAccess {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000))
+            .expect("must be able to deny permissions on the fixture directory");
+        RestoreAccess {
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_subdirectory_is_skipped_but_siblings_still_scanned() {
+        let dir = fixture_dir("walk-denied-sibling");
+        // `fixture_dir` already creates `dir/sub`; give it a matching
+        // file so there is something to find there.
+        fs::write(dir.join("sub").join("id_rsa"), b"not a real key")
+            .expect("write fixture file");
+        // A second sibling directory that will be made unreadable, the
+        // way `$Recycle.Bin\S-1-5-18` is unreadable to an unprivileged
+        // account on a real Windows share.
+        let denied = dir.join("denied");
+        fs::create_dir(&denied).expect("create denied fixture dir");
+        fs::write(denied.join("id_rsa"), b"must never be seen")
+            .expect("write fixture file");
+        let _restore = deny_access(&denied);
+
+        let findings = scan_share("srv01", "Share$", &dir, rules(), 1024 * 1024, false)
+            .await
+            .expect("an unreadable descendant directory must not abort the whole share");
+
+        let rule_names: Vec<&str> = findings.iter().map(|f| f.rule_name.as_str()).collect();
+        assert!(
+            rule_names.contains(&"SshPrivateKeyFileName"),
+            "the readable sibling's id_rsa must still be found: {rule_names:?}"
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|f| f.rule_name == "SshPrivateKeyFileName")
+                .count(),
+            1,
+            "only the readable sibling's id_rsa must be found, not the denied one"
+        );
     }
 }
