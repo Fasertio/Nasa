@@ -451,15 +451,13 @@ mod tests {
         let dir = fixture_dir("walk-denied-sibling");
         // `fixture_dir` already creates `dir/sub`; give it a matching
         // file so there is something to find there.
-        fs::write(dir.join("sub").join("id_rsa"), b"not a real key")
-            .expect("write fixture file");
+        fs::write(dir.join("sub").join("id_rsa"), b"not a real key").expect("write fixture file");
         // A second sibling directory that will be made unreadable, the
         // way `$Recycle.Bin\S-1-5-18` is unreadable to an unprivileged
         // account on a real Windows share.
         let denied = dir.join("denied");
         fs::create_dir(&denied).expect("create denied fixture dir");
-        fs::write(denied.join("id_rsa"), b"must never be seen")
-            .expect("write fixture file");
+        fs::write(denied.join("id_rsa"), b"must never be seen").expect("write fixture file");
         let _restore = deny_access(&denied);
 
         let findings = scan_share("srv01", "Share$", &dir, rules(), 1024 * 1024, false)
