@@ -1,22 +1,43 @@
 # nasa wiki
 
-`nasa` is a Windows-only Rust CLI for Active Directory share recon. It
-enumerates SMB shares across a domain (or a fixed host list), flags shares
-whose ACLs grant read or write to overly broad principals (`Everyone`,
+`nasa` is a Windows-only Rust CLI for Active Directory share recon: it
+audits SMB share ACLs for overly broad access (`Everyone`,
 `Authenticated Users`, `BUILTIN\Users`, `Domain Users`, `Domain
-Computers`), and recurses into the files it finds to classify them against
-a TOML rule set — filenames, extensions, paths, and content. Think
-PowerHuntShares' share-ACL audit and Snaffler's file/content triage,
-reimplemented from scratch and merged into one scan.
+Computers`), and walks the files inside those shares to triage their
+names, extensions, and content against a TOML rule set — in one scan,
+one report.
 
-Pages in this wiki:
+## Build & run
 
-- [Installation](Installation.md) — build requirements and steps.
-- [Quick Start](Quick-Start.md) — your first real run, step by step.
-- [CLI Reference](CLI-Reference.md) — every flag, its default, and when to use it.
-- [Sessions and Resume](Sessions-and-Resume.md) — pause/resume scans, the session database, `nasa sessions`.
-- [Rules Engine](Rules-Engine.md) — the TOML rule schema and how to write custom rules.
-- [Report Format](Report-Format.md) — what's in the HTML/CSV/JSON output and how to read it.
-- [Architecture and Limitations](Architecture-and-Limitations.md) — the crate map in depth, and the honest gap list.
+Requires Windows and a Rust toolchain (edition 2021; developed against
+rustc 1.100).
 
-The top-level [README](../README.md) is the short version of all of this.
+```sh
+cargo build --release -p nasa
+```
+
+The binary lands at:
+
+```
+target/release/nasa.exe
+```
+
+Copy `nasa.exe` wherever you run engagements from — it has no runtime
+dependency on the rest of the repository (the default rule set is
+embedded in the binary at build time).
+
+Verify it:
+
+```sh
+target\release\nasa.exe --version
+target\release\nasa.exe --help
+```
+
+Run the test suite:
+
+```sh
+cargo test --workspace
+```
+
+See [Commands](Commands.md) for every subcommand, its flags, and
+worked examples.

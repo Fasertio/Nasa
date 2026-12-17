@@ -37,8 +37,8 @@ Eight crates in one Cargo workspace, one binary (`nasa`):
 | `nasa-core` | Shared types — targets, shares, ACEs, severity, findings — and `is_excessive_privilege`, the one function that decides what counts as an overly broad grant. No I/O. |
 | `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback and the `--cidr` direct-sweep source. |
 | `nasa-smb` | Native Win32 share enumeration and ACL collection — `NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW` — via the `windows` crate. The reason this tool doesn't run on Linux. |
-| `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Rules-Engine.md](wiki/Rules-Engine.md). |
-| `nasa-session` | SQLite-backed (`rusqlite`, bundled) scan session storage: schema, CRUD, and the ruleset-hash check that guards a resume against a changed rule set. See [wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md). |
+| `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Commands.md](wiki/Commands.md). |
+| `nasa-session` | SQLite-backed (`rusqlite`, bundled) scan session storage: schema, CRUD, and the ruleset-hash check that guards a resume against a changed rule set. See [wiki/Commands.md](wiki/Commands.md). |
 | `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore, `Ctrl+C`-driven pause, and per-host checkpointing into `nasa-session`. |
 | `nasa-report` | Builds one `ReportModel` from scan results and renders it to HTML, CSV, and JSON so the three formats can't drift apart. |
 | `nasa-cli` (bin: `nasa`) | `clap`-derive command-line entry point, structured as `scan`/`resume`/`sessions` subcommands, wiring all of the above together. |
@@ -46,9 +46,7 @@ Eight crates in one Cargo workspace, one binary (`nasa`):
 The Win32-native `nasa-smb` crate is the architectural decision worth
 calling out: it means no cross-platform build, but also no dependency on
 a userspace SMB client library and direct access to the Windows ACL APIs
-that actually describe a share's security descriptor. Full rationale and
-the rest of the limitations list live in
-[wiki/Architecture-and-Limitations.md](wiki/Architecture-and-Limitations.md).
+that actually describe a share's security descriptor.
 
 ## Building it
 
@@ -61,17 +59,17 @@ cargo build --release -p nasa-cli
 # binary lands at target/release/nasa.exe
 ```
 
-See [wiki/Installation.md](wiki/Installation.md) for the longer version.
+See [wiki/Home.md](wiki/Home.md) for the longer version.
 
 ## First run
 
 `nasa` is a subcommand CLI: `nasa scan` runs a scan, `nasa resume`
 continues a paused or interrupted one, `nasa sessions` inspects/cleans up
 the session database every scan automatically writes to. See
-[wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md) for the full
-pause/resume story — the short version is: every `nasa scan` run is
-resumable, no flag required; `Ctrl+C` pauses cleanly and names the
-`nasa resume <id>` command to continue.
+[wiki/Commands.md](wiki/Commands.md) for the full pause/resume story —
+the short version is: every `nasa scan` run is resumable, no flag
+required; `Ctrl+C` pauses cleanly and names the `nasa resume <id>`
+command to continue.
 
 `nasa scan` needs at least one of `--domain` (AD computer discovery over
 LDAP), `--targets` (a flat host list), or `--cidr` (a direct SMB sweep of
@@ -138,7 +136,7 @@ Open `report/report.html` first — it's the dashboard: executive summary,
 the excessive-privilege share table, the findings table by triage level,
 and a per-host breakdown. The CSVs and `report.json` carry the same data
 for scripting or feeding into other tooling. Step-by-step walkthrough of
-what to open and in what order: [wiki/Quick-Start.md](wiki/Quick-Start.md).
+what to open and in what order: [wiki/Commands.md](wiki/Commands.md).
 
 ## Flags
 
@@ -187,9 +185,7 @@ Commands:
 ```
 
 Every flag, with its default and a "when would I actually use this"
-example, is in [wiki/CLI-Reference.md](wiki/CLI-Reference.md). The full
-pause/resume/sessions story is in
-[wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md).
+example, is in [wiki/Commands.md](wiki/Commands.md).
 
 ## Known limitations
 
@@ -213,10 +209,14 @@ scan runs, it holds hostnames, share names, and finding
 snippets/descriptions, unencrypted, same trust level as the report files
 in `--output-dir`. It never stores a password, in any form: resuming an
 explicit-credentials session always asks for `--username`/`--password`
-again. See [wiki/Sessions-and-Resume.md](wiki/Sessions-and-Resume.md).
+again.
 
-Full list, with the reasoning behind each gap, in
-[wiki/Architecture-and-Limitations.md](wiki/Architecture-and-Limitations.md).
+Resume is host-granular, not finer-grained: a host that was mid-scan
+when a run was interrupted is redone from scratch on resume, not
+continued partway through its own file walk. Only hosts that had
+already finished are skipped.
+
+Full command reference in [wiki/Commands.md](wiki/Commands.md).
 
 ## License
 
