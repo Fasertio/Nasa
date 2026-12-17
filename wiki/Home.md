@@ -22,9 +22,9 @@ The binary lands at:
 target/release/nasa.exe
 ```
 
-Copy `nasa.exe` wherever you run engagements from — it has no runtime
-dependency on the rest of the repository (the default rule set is
-embedded in the binary at build time).
+Copy `nasa.exe` wherever you run engagements from. It doesn't depend on
+anything else in the repository at runtime, since the default rule set
+gets embedded in the binary at build time.
 
 Verify it:
 
@@ -39,5 +39,5 @@ Run the test suite:
 cargo test --workspace
 ```
 
-See [Commands](Commands.md) for every subcommand, its flags, and
+[Commands](Commands.md) covers every subcommand, its flags, and
 worked examples.

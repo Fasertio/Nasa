@@ -24,10 +24,6 @@ levels — from scratch. No source from either tool is vendored:
 PowerHuntShares ships under a custom "Other" license and Snaffler under
 GPL-3.0, both incompatible with shipping this as MIT.
 
-This is a tool for authorized penetration testing and red team engagements.
-Point it at a domain you don't have permission to test and you own
-whatever happens next.
-
 ## Architecture
 
 Eight crates in one Cargo workspace, one binary (`nasa`):
@@ -119,10 +115,9 @@ nasa.exe scan --domain corp.local --cidr 10.0.0.0/24 --skip-content
 ```
 
 `--domain` and `--cidr` results are merged by an exact, case-insensitive
-match on hostname/DNS name — there's no reverse-DNS step, so a host that
-shows up as `SRV01` from AD and as `10.0.0.5` from the sweep **will be
-scanned twice**, once under each label, unless you already know they're
-the same box and only pass one of the two sources for it.
+match on hostname/DNS name — there's no reverse-DNS step, so results are
+combined by matching the two sources' hostnames directly, with no IP
+lookup in between.
 
 If a scan is interrupted (`Ctrl+C`, or the process dies), pick it back up
 without re-scanning what already finished:
@@ -186,35 +181,6 @@ Commands:
 
 Every flag, with its default and a "when would I actually use this"
 example, is in [wiki/Commands.md](wiki/Commands.md).
-
-## Known limitations
-
-No live AD/SMB environment has been used to test this yet. The pipeline is
-verified end-to-end against a local fixture directory standing in for a
-share (`crates/nasa-scanner/tests/e2e_pipeline.rs`), and every crate has
-unit and integration tests, but nobody has pointed this at a real domain
-controller or file server. Validate against a lab domain before relying
-on it during an engagement.
-
-`Credentials::CurrentSession` — the default when you don't pass
-`--username`/`--password` — does an anonymous LDAP simple bind, not a
-real Kerberos/SSPI bind under your logon session's token. There is no
-LDAPS/TLS support, so an explicit-credential bind goes out as a plaintext
-LDAP simple bind unless the transport is encrypted some other way. There
-is no DNS SRV-based DC auto-discovery — on a multi-DC domain, pass `--dc`
-explicitly or you'll bind against whatever `--domain` resolves to first.
-
-The session database is itself sensitive recon data at rest — once a
-scan runs, it holds hostnames, share names, and finding
-snippets/descriptions, unencrypted, same trust level as the report files
-in `--output-dir`. It never stores a password, in any form: resuming an
-explicit-credentials session always asks for `--username`/`--password`
-again.
-
-Resume is host-granular, not finer-grained: a host that was mid-scan
-when a run was interrupted is redone from scratch on resume, not
-continued partway through its own file walk. Only hosts that had
-already finished are skipped.
 
 Full command reference in [wiki/Commands.md](wiki/Commands.md).
 

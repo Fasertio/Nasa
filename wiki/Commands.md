@@ -1,7 +1,7 @@
 # Commands
 
 Every `nasa` invocation is `nasa.exe <SUBCOMMAND> [OPTIONS]`. This page
-covers `scan`, `resume`, `sessions list`, and `sessions rm` — the full
+covers `scan`, `resume`, `sessions list`, and `sessions rm`: the full
 `--help` output for each, what it does, and real example runs. If this
 page ever drifts from what your binary prints, trust `--help`.
 
@@ -94,10 +94,10 @@ nasa: session 51ef2534-ada8-4dbf-b4cb-8ad34ce4729d completed
 ### Writing a custom ruleset
 
 `--rules <PATH>` points `scan` at a TOML file instead of the ruleset
-embedded in the binary. It **replaces** the default set rather than
-adding to it — if you want the defaults plus your own rules, start from
-a copy of the default rule file and extend it rather than writing one
-from scratch.
+embedded in the binary. It replaces the default set rather than
+adding to it, so if you want the defaults plus your own rules, start
+from a copy of the default rule file and extend it rather than writing
+one from scratch.
 
 Each rule is one `[[ClassifierRules]]` table:
 
