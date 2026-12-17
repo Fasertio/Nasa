@@ -51,7 +51,7 @@ rustc 1.100). There's no cross-compilation path — `nasa-smb` calls Win32
 APIs directly, so this doesn't build for Linux or macOS targets.
 
 ```sh
-cargo build --release -p nasa-cli
+cargo build --release -p nasa
 # binary lands at target/release/nasa.exe
 ```
 
