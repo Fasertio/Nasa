@@ -61,8 +61,8 @@ pub struct ScanConfig {
     /// Files larger than this (in bytes) are classified on
     /// name/extension/path only; their content is never read.
     pub max_file_size: u64,
-    /// When `true`, skip content scanning entirely regardless of
-    /// `max_file_size` (share/filename recon only).
+    /// When `true`, perform share enumeration and ACL audit only: no
+    /// file under any share is visited, regardless of `max_file_size`.
     pub skip_content: bool,
     /// Whether to include administrative shares (`ADMIN$`, `IPC$`,
     /// single-drive-letter shares) in enumeration.

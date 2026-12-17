@@ -149,8 +149,12 @@ pub struct ScanArgs {
     #[arg(long, default_value_t = 10 * 1024 * 1024)]
     pub max_file_size: u64,
 
-    /// Skip content scanning entirely (share/filename recon only,
-    /// matching PowerHuntShares' share-only mode and Snaffler's `-n`).
+    /// Share enumeration and ACL audit only -- no file under any share
+    /// is visited, named, or evaluated, content or otherwise. Only
+    /// `EnumerationScope::ShareEnumeration` rules (matched against the
+    /// share name) can still produce findings. `--max-file-size` has no
+    /// effect combined with this flag, since nothing gets walked for it
+    /// to apply to.
     #[arg(long)]
     pub skip_content: bool,
 

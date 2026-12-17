@@ -88,9 +88,8 @@ every report format to `./report`:
 nasa.exe scan --domain corp.local --output-dir report
 ```
 
-Scan a fixed host list with explicit credentials, HTML only, skipping
-content scanning entirely — equivalent to PowerHuntShares' share-only
-mode or Snaffler's `-n`:
+Scan a fixed host list with explicit credentials, HTML only, for a
+share/ACL-only pass (no file is visited):
 
 ```sh
 nasa.exe scan --targets hosts.txt --username svc-scan ^
@@ -162,7 +161,7 @@ Usage: nasa.exe scan [OPTIONS] <--domain <DOMAIN>|--targets <TARGETS>|--cidr <CI
       --output-dir <OUTPUT_DIR>        Directory the report files are written into [default: nasa-report]
       --formats <FORMATS>              Comma-separated report formats to emit [default: html,csv,json]
       --max-file-size <MAX_FILE_SIZE>  Files larger than this (bytes) are classified by name/extension/path only, never read [default: 10485760]
-      --skip-content                   Skip content scanning entirely (share/filename recon only)
+      --skip-content                   Share enumeration and ACL audit only -- no file is visited, content or otherwise (makes --max-file-size a no-op)
       --include-admin-shares           Include ADMIN$, IPC$, C$, ... in enumeration
       --session-db <SESSION_DB>        Path to the session database this scan checkpoints into [default: <output-dir>/.nasa-session.sqlite3]
       --no-banner                      Suppress the startup ASCII art banner

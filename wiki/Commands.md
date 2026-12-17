@@ -39,7 +39,7 @@ Options:
       --output-dir <OUTPUT_DIR>        Directory the report files are written into [default: nasa-report]
       --formats <FORMATS>              Comma-separated list of report formats to emit [default: html,csv,json]
       --max-file-size <MAX_FILE_SIZE>  Files larger than this (in bytes) are classified by name/extension/path only; their content is never read [default: 10485760]
-      --skip-content                   Skip content scanning entirely (share/filename recon only)
+      --skip-content                   Share enumeration and ACL audit only -- no file is visited, content or otherwise (makes --max-file-size a no-op)
       --include-admin-shares           Include administrative shares (`ADMIN$`, `IPC$`, `C$`, ...) in enumeration
       --session-db <SESSION_DB>        Path to the session database this scan checkpoints into. Defaults to `.nasa-session.sqlite3` inside `--output-dir`
       --no-banner                      Suppress the startup ASCII art banner
@@ -64,7 +64,7 @@ nasa: 1 host(s) scanned, 0 share(s) discovered (0 excessive), 0 finding(s) -- re
 nasa: session a6c06b48-fbac-4340-9c70-9a215b42c02e completed
 ```
 
-A direct subnet sweep, skipping content, 10 concurrent hosts:
+A direct subnet sweep, share/ACL audit only, 10 concurrent hosts:
 
 ```sh
 nasa.exe scan --cidr 127.0.0.0/30 --skip-content --output-dir report2 --threads 10

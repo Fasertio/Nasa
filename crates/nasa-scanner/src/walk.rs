@@ -15,13 +15,19 @@ use nasa_rules::{EnumerationScope, RuleSet};
 use crate::error::ScannerError;
 
 /// Evaluates the rule engine against one share: once for the share name
-/// itself (`EnumerationScope::ShareEnumeration`), then once per file
-/// found while recursively walking `share_root`
-/// (`EnumerationScope::FileEnumeration`, which also drives any `Relay`
-/// into `EnumerationScope::ContentsEnumeration`).
+/// itself (`EnumerationScope::ShareEnumeration`), then -- unless
+/// `skip_content` is set -- once per file found while recursively
+/// walking `share_root` (`EnumerationScope::FileEnumeration`, which also
+/// drives any `Relay` into `EnumerationScope::ContentsEnumeration`).
 ///
-/// A file's content is read and passed to the rule engine only when
-/// `skip_content` is `false` and the file is no larger than
+/// `skip_content = true` means share/ACL discovery only: the share name
+/// is still evaluated, but the walk never happens -- no file under
+/// `share_root` is visited, named, or evaluated, content or otherwise.
+/// `max_file_size` has no effect in that mode, since nothing is walked
+/// for it to apply to.
+///
+/// With `skip_content = false` (the default), a file's content is read
+/// and passed to the rule engine only when the file is no larger than
 /// `max_file_size`; otherwise only its name/extension/path are
 /// evaluated. A single unreadable file (permission denied, deleted
 /// mid-walk, ...) is logged at `DEBUG` and treated as if it had no
@@ -30,8 +36,9 @@ use crate::error::ScannerError;
 /// # Errors
 ///
 /// Returns [`ScannerError::Walk`] if a directory under `share_root`
-/// cannot be read, or [`ScannerError::TaskJoin`] if the blocking walk
-/// task was cancelled or panicked.
+/// cannot be read while walking (never attempted when `skip_content` is
+/// set), or [`ScannerError::TaskJoin`] if the blocking walk task was
+/// cancelled or panicked.
 pub async fn scan_share(
     host: &str,
     share: &str,
@@ -76,13 +83,17 @@ fn scan_share_blocking(
     skip_content: bool,
 ) -> Result<Vec<Finding>, ScannerError> {
     let mut findings = rules.evaluate(EnumerationScope::ShareEnumeration, host, share, share, None);
+    if skip_content {
+        // Share/ACL discovery only: the share name has already been
+        // evaluated above, and the walk never happens at all.
+        return Ok(findings);
+    }
     let ctx = WalkContext {
         host,
         share,
         share_root,
         rules,
         max_file_size,
-        skip_content,
     };
     walk_dir(&ctx, share_root, &mut findings)?;
     Ok(findings)
@@ -90,13 +101,15 @@ fn scan_share_blocking(
 
 /// Fixed, per-share context threaded through the recursive directory
 /// walk, so [`walk_dir`] doesn't grow an argument per setting.
+///
+/// Only built, and `walk_dir` only called, when content scanning is
+/// enabled -- see [`scan_share_blocking`].
 struct WalkContext<'a> {
     host: &'a str,
     share: &'a str,
     share_root: &'a Path,
     rules: &'a RuleSet,
     max_file_size: u64,
-    skip_content: bool,
 }
 
 /// Recursively walks `dir` (a subdirectory of `ctx.share_root`, or
@@ -148,7 +161,7 @@ fn walk_dir(
         let unc_path = unc_path_for(host, share, ctx.share_root, &path);
         tracing::debug!(%host, %share, path = %unc_path, "evaluating file");
 
-        let content = read_content_if_allowed(&path, ctx.max_file_size, ctx.skip_content);
+        let content = read_content_if_allowed(&path, ctx.max_file_size);
         findings.extend(ctx.rules.evaluate(
             EnumerationScope::FileEnumeration,
             host,
@@ -160,13 +173,12 @@ fn walk_dir(
     Ok(())
 }
 
-/// Reads `path`'s content if `skip_content` is `false` and the file is no
-/// larger than `max_file_size`; returns `None` (not an error) if the
-/// file is too large, skipped, or unreadable.
-fn read_content_if_allowed(path: &Path, max_file_size: u64, skip_content: bool) -> Option<Vec<u8>> {
-    if skip_content {
-        return None;
-    }
+/// Reads `path`'s content if the file is no larger than `max_file_size`;
+/// returns `None` (not an error) if the file is too large or unreadable.
+///
+/// Only called from [`walk_dir`], which only runs when content scanning
+/// is enabled -- see [`scan_share_blocking`].
+fn read_content_if_allowed(path: &Path, max_file_size: u64) -> Option<Vec<u8>> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.len() <= max_file_size => fs::read(path).ok(),
         Ok(_) => None,
@@ -299,20 +311,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skip_content_flag_disables_content_scanning_regardless_of_size() {
+    async fn skip_content_never_walks_the_share_root() {
         let dir = fixture_dir("walk-skip-content");
-        fs::write(dir.join("small.config"), b"password=hunter2").expect("write fixture file");
+        fs::write(dir.join("id_rsa"), b"not a real key").expect("write fixture file");
+        fs::write(dir.join("sub").join("web.config"), b"password=hunter2")
+            .expect("write fixture file");
+
+        // Prove the walk is never attempted, not just that content is
+        // skipped within it: delete the share root out from under the
+        // scan right before calling it. If `scan_share` still called
+        // `walk_dir`, `fs::read_dir` on a now-missing directory would
+        // fail and surface as `ScannerError::Walk`; succeeding with an
+        // empty finding set instead proves the directory's entries were
+        // never read at all.
+        fs::remove_dir_all(&dir).expect("remove fixture dir to prove the walk is skipped");
 
         let findings = scan_share("srv01", "Share$", &dir, rules(), 1024 * 1024, true)
             .await
-            .expect("scan_share must succeed");
+            .expect("--skip-content must never touch the (now-missing) share root");
 
         assert!(
             findings.is_empty(),
-            "--skip-content must suppress every content-based finding"
+            "--skip-content must not produce FileEnumeration/ContentsEnumeration findings, \
+             and the share name here doesn't match any ShareEnumeration rule either"
         );
+    }
 
-        fs::remove_dir_all(&dir).ok();
+    #[tokio::test]
+    async fn skip_content_still_evaluates_the_share_name() {
+        let dir = fixture_dir("walk-skip-content-share-name");
+        fs::remove_dir_all(&dir).expect("remove fixture dir; skip-content must never need it");
+
+        let findings = scan_share("srv01", "Confidential$", &dir, rules(), 1024 * 1024, true)
+            .await
+            .expect("--skip-content must never touch the (missing) share root");
+
+        assert_eq!(
+            findings.len(),
+            1,
+            "only the ShareEnumeration-scope share-name rule may fire"
+        );
+        assert_eq!(findings[0].rule_name, "ShareNameSensitiveAdmin");
     }
 
     #[tokio::test]
