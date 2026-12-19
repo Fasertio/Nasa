@@ -4,7 +4,7 @@
 
 # nasa
 
-Windows-only Rust tool for Active Directory share recon during engagements.
+Active Directory share recon tool for engagements.
 It does the job normally split across two tools: it audits SMB share ACLs
 the way PowerHuntShares does, and it walks the files inside those shares
 and triages them for interesting content the way Snaffler does — both in
@@ -13,8 +13,7 @@ one binary, one scan, one report.
 The two halves feed each other but stay conceptually separate. The ACL
 auditor enumerates every share on every reachable host and flags shares
 where `Everyone`, `Authenticated Users`, `BUILTIN\Users`, `Domain Users`,
-or `Domain Computers` has read or write access — the "excessive privilege"
-vocabulary PowerHuntShares uses. The file triage engine then recurses into
+or `Domain Computers` has read or write access. The file triage engine then recurses into
 those shares and classifies files by name, extension, path, and content
 against a TOML rule set modeled on Snaffler's: a rule can `Discard` a
 match (obvious noise, stop looking), `Snaffle` it (emit a finding),
@@ -22,33 +21,7 @@ match (obvious noise, stop looking), `Snaffle` it (emit a finding),
 like a cert, now check if it actually embeds a private key"), or
 `CheckForKeys` on parsed certificate content.
 
-`nasa` reimplements the *documented behavior* of PowerHuntShares and
-Snaffler — the excessive-privilege definition, the rule shape, the triage
-levels — from scratch. No source from either tool is vendored:
-PowerHuntShares ships under a custom "Other" license and Snaffler under
-GPL-3.0, both incompatible with shipping this as MIT.
-
-## Architecture
-
-Eight crates in one Cargo workspace, one binary (`nasa`):
-
-| Crate | Responsibility |
-|---|---|
-| `nasa-core` | Shared types — targets, shares, ACEs, severity, findings — and `is_excessive_privilege`, the one function that decides what counts as an overly broad grant. No I/O. |
-| `nasa-discovery` | AD computer discovery over LDAP (`ldap3`), plus a TCP 445/139 reachability filter so the scanner doesn't waste time on dead hosts. Also the `--targets` file fallback and the `--cidr` direct-sweep source. |
-| `nasa-smb` | Native Win32 share enumeration and ACL collection — `NetShareEnum`, `NetShareGetInfo`, `GetNamedSecurityInfoW` — via the `windows` crate. The reason this tool doesn't run on Linux. |
-| `nasa-rules` | The Snaffler-style TOML rule engine and the embedded `default-rules.toml` (30 rules). Compiles and evaluates rules; see [wiki/Commands.md](wiki/Commands.md). |
-| `nasa-session` | SQLite-backed (`rusqlite`, bundled) scan session storage: schema, CRUD, and the ruleset-hash check that guards a resume against a changed rule set. See [wiki/Commands.md](wiki/Commands.md). |
-| `nasa-scanner` | Orchestration: discovery → SMB enumeration → recursive file walk → rule evaluation, with bounded per-host concurrency via a semaphore, `Ctrl+C`-driven pause, and per-host checkpointing into `nasa-session`. |
-| `nasa-report` | Builds one `ReportModel` from scan results and renders it to HTML, CSV, and JSON so the three formats can't drift apart. |
-| `nasa-cli` (bin: `nasa`) | `clap`-derive command-line entry point, structured as `scan`/`resume`/`sessions` subcommands, wiring all of the above together. |
-
-The Win32-native `nasa-smb` crate is the architectural decision worth
-calling out: it means no cross-platform build, but also no dependency on
-a userspace SMB client library and direct access to the Windows ACL APIs
-that actually describe a share's security descriptor.
-
-## Building it
+## Build
 
 Requires Windows and a Rust toolchain (edition 2021; developed against
 rustc 1.100). There's no cross-compilation path — `nasa-smb` calls Win32
@@ -182,8 +155,7 @@ Commands:
   rm    Delete a session's rows (does not touch report files already written)
 ```
 
-Every flag, with its default and a "when would I actually use this"
-example, is in [wiki/Commands.md](wiki/Commands.md).
+Every flag is in [wiki/Commands.md](wiki/Commands.md).
 
 Full command reference in [wiki/Commands.md](wiki/Commands.md).
 
