@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target dir
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          if ($tag -ne $ver) {
+            Write-Error "Tag v$tag does not match workspace version $ver in Cargo.toml"
+            exit 1
+          }
+
+      - name: Build
+        run: cargo build --release --locked -p nasa --target x86_64-pc-windows-msvc
+
+      - name: Package
+        run: |
+          $name = "nasa-${{ github.ref_name }}-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force $name | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/nasa.exe $name/
+          Copy-Item README.md, LICENSE $name/
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "nasa-${{ github.ref_name }}-x86_64-pc-windows-msvc"
+          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" `
+            --title "${{ github.ref_name }}" `
+            --generate-notes
